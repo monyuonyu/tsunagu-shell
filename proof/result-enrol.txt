@@ -1,0 +1,25 @@
+== none（終了 0）
+RESULT not attacker_p1(secF[]) is true.
+RESULT event(enrolled(a,b)) ==> a = dpk(skCd[]) && b = epk(skCe[]) is true.
+RESULT not event(kept(f_1)) is false.
+== code（終了 0）
+RESULT not attacker_p1(secF[]) is true.
+RESULT event(enrolled(a,b)) ==> a = dpk(skCd[]) && b = epk(skCe[]) is true.
+RESULT not event(kept(f_1)) is false.
+== code+old（終了 0）
+RESULT not attacker_p1(secF[]) is true.
+RESULT event(enrolled(a,b)) ==> a = dpk(skCd[]) && b = epk(skCe[]) is true.
+RESULT not event(kept(f_1)) is false.
+== code+new（終了 0）
+RESULT not attacker_p1(secF[]) is true.
+RESULT event(enrolled(a,b)) ==> a = dpk(skCd[]) && b = epk(skCe[]) is true.
+RESULT not event(kept(f_1)) is false.
+== noeyes（終了 0）
+RESULT not attacker_p1(secF[]) is true.
+RESULT event(enrolled(a,b)) ==> a = dpk(skCd[]) && b = epk(skCe[]) is false.
+RESULT not event(kept(f_1)) is false.
+== all（終了 0）
+RESULT not attacker_p1(secF[]) cannot be proved.
+RESULT event(enrolled(a,b)) ==> a = dpk(skCd[]) && b = epk(skCe[]) is true.
+RESULT not event(kept(f_1)) cannot be proved.
+登録の検証: 全部合格

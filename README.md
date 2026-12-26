@@ -1,0 +1,86 @@
+# tsh（つなぐシェル）
+
+SSH の代わりに、自分の機械どうしで命令とファイルを送る小さな道具です。1 つの実行ファイルが、つなぐ側にも待つ側にもなります。Rust で書き、外部のライブラリは使っていません。
+
+> **実験的なものです。インターネットに直接出さず、家の中か VPN（WireGuard など）の内側だけで使ってください。**
+> 暗号の部品と手順は自作で、人間の専門家による監査は受けていません。大事な用途には OpenSSH を使ってください。
+
+*Experimental SSH-like tool for running commands and copying files between your own machines. Post-quantum + classical hybrid handshake, no third-party crates. The cryptography is home-made and has **not** been independently audited: use it only inside a LAN or VPN. Messages and docs are in Japanese. Not related to Teleport's `tsh` or Tiny SHell.*
+
+Teleport の `tsh`、Tiny SHell とは関係ありません。
+
+## できること
+- 命令を 1 つ動かす（出力・誤りの出力・終わりの番号・標準入力がそのまま通る）
+- 端末として入る（待つ側が Linux のとき）
+- ファイルを写す（途中で切れても半端な物を残さない）
+- 登録していない相手には何も返さず切る
+
+| | つなぐ側 | 待つ側 |
+|---|---|---|
+| Linux（x86_64） | 命令・端末・ファイル | 命令・端末・ファイル |
+| Windows（x86_64） | 命令・ファイル | 命令（PowerShell）・ファイル。端末としてはまだ入れない |
+
+つなぐ側としての Windows は、まだ十分に試していません。ポートフォワードはまだありません。
+
+## 入れ方
+[Releases](https://github.com/monyuonyu/tsunagu-tsh/releases) から取り、`SHA256SUMS` と照らし合わせます。Linux 版は静的リンクなので、そのまま動きます。
+
+```
+sha256sum -c SHA256SUMS --ignore-missing
+install -m 755 tsh-v0.1.0-linux-x86_64 ~/.local/bin/tsh
+```
+
+Windows 版は署名が無いので、SmartScreen の警告が出たり、止められたりすることがあります。
+
+## 使い方
+待つ側で、家の中か VPN の番地を指定して待ちます。**起こした人の権限で、登録した相手の命令が何でも動きます。**
+
+```
+tsh --serve 192.0.2.10:7412
+```
+
+別の端末で、お互いの鍵を交換します。この鍵は人に見られてもかまいません（SSH の公開鍵と同じ考え方です）。
+
+```
+待つ側$   tsh --serve-key                      # 出た 1 行をつなぐ側へ
+つなぐ側$ tsh --add box 192.0.2.10:7412 'tsh1 …'  # 出た「tsh --allow …」を待つ側で打つ
+```
+
+あとはつなぐだけです。
+
+```
+tsh box                      # 端末として入る
+tsh box -- uname -a          # 命令を 1 つ
+tsh cp a.txt box:docs/       # 送る
+tsh cp box:docs/a.txt .      # もらう
+tsh --list                   # 登録の一覧
+tsh --remove 名前             # 取り消す（使っている最中でも切れる）
+```
+
+登録のコードと 6 桁の番号で登録する方法もあります（`tsh --pair 名前`）。Windows で `--serve … --limited` とすると、管理者の権限を捨てて待ちます。
+
+鍵と一覧は、Linux は `~/.config/tsh`、Windows は `%LOCALAPPDATA%\tsh` にあります（`TSH_DIR` で変えられます）。
+
+## 知っておいてほしいこと
+- 登録した相手は、待つ側を起こした人と同じことができます。盗まれた機械の鍵は、取り消すまで使えます
+- 待つ側は、動かした命令を `serve/log.txt` に残します。命令の中に秘密を書かないでください
+- 両方の時計が 120 秒より違うと、つながりません
+- 通信の量と間合いは隠しません
+
+## 暗号と確かめたこと
+ML-KEM-1024 と X25519、ML-DSA-87 と Ed25519 を重ね、ChaCha20-Poly1305 で送ります。相談して弱い方式へ下げる仕組みはありません。手順は [docs/protocol.md](docs/protocol.md)、ProVerif による手順の検証は [proof/](proof/) にあります。証明の対象は手順で、このコードそのものではありません。
+
+別の AI に攻撃役をさせる検査は、1 回目で見つかった問題を直しましたが、2 回目は終わっていません。
+
+このソフトは、AI（Claude）に書かせて、本人が使いながら作っています。
+
+## 作り方と試験
+```
+cargo build --release -p tsunagu-shell
+cargo test --release
+python3 test/tsh_test.py        # Linux。この機体の中だけで通しの試験
+```
+Windows 版は `--target x86_64-pc-windows-gnu`（MinGW が要ります）、配布の Linux 版は `--target x86_64-unknown-linux-musl` です。
+
+## ライセンス
+BSD 3-Clause（[LICENSE](LICENSE)）

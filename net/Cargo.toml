@@ -1,0 +1,6 @@
+[package]
+name = "tsunagu-net"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+tsunagu-core = { path = "../core" }

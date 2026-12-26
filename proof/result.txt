@@ -1,0 +1,50 @@
+== none（終了 0）
+RESULT not attacker_p1(secC[]) is true.
+RESULT not attacker_p1(secS[]) is true.
+RESULT not attacker_p1(nameC[]) is true.
+RESULT inj-event(cDone(t)) ==> inj-event(sDone(t,dpk(skCd[]),epk(skCe[]))) is true.
+RESULT inj-event(sDone(t,dpk(skCd[]),epk(skCe[]))) ==> inj-event(cSent(t)) is true.
+RESULT event(answer(m,dpk(skCd[]))) ==> event(knock(m)) is true.
+RESULT not event(cDone(t)) is false.
+== old+new（終了 0）
+RESULT not attacker_p1(secC[]) is true.
+RESULT not attacker_p1(secS[]) is true.
+RESULT not attacker_p1(nameC[]) is true.
+RESULT inj-event(cDone(t)) ==> inj-event(sDone(t,dpk(skCd[]),epk(skCe[]))) is true.
+RESULT inj-event(sDone(t,dpk(skCd[]),epk(skCe[]))) ==> inj-event(cSent(t)) is true.
+RESULT event(answer(m,dpk(skCd[]))) ==> event(knock(m)) is true.
+RESULT not event(cDone(t)) is false.
+== psk（終了 0）
+RESULT not attacker_p1(secC[]) is true.
+RESULT not attacker_p1(secS[]) is true.
+RESULT not attacker_p1(nameC[]) is true.
+RESULT inj-event(cDone(t)) ==> inj-event(sDone(t,dpk(skCd[]),epk(skCe[]))) is true.
+RESULT inj-event(sDone(t,dpk(skCd[]),epk(skCe[]))) ==> inj-event(cSent(t)) is true.
+RESULT event(answer(m,dpk(skCd[]))) ==> event(knock(m)) is false.
+RESULT not event(cDone(t)) is false.
+== old+psk（終了 0）
+RESULT not attacker_p1(secC[]) is true.
+RESULT not attacker_p1(secS[]) is true.
+RESULT not attacker_p1(nameC[]) is true.
+RESULT inj-event(cDone(t)) ==> inj-event(sDone(t,dpk(skCd[]),epk(skCe[]))) is true.
+RESULT inj-event(sDone(t,dpk(skCd[]),epk(skCe[]))) ==> inj-event(cSent(t)) is true.
+RESULT event(answer(m,dpk(skCd[]))) ==> event(knock(m)) is false.
+RESULT not event(cDone(t)) is false.
+== new+psk（終了 0）
+RESULT not attacker_p1(secC[]) is true.
+RESULT not attacker_p1(secS[]) is true.
+RESULT not attacker_p1(nameC[]) is true.
+RESULT inj-event(cDone(t)) ==> inj-event(sDone(t,dpk(skCd[]),epk(skCe[]))) is true.
+RESULT inj-event(sDone(t,dpk(skCd[]),epk(skCe[]))) ==> inj-event(cSent(t)) is true.
+RESULT event(answer(m,dpk(skCd[]))) ==> event(knock(m)) is false.
+RESULT not event(cDone(t)) is false.
+== all（終了 124）
+RESULT not attacker_p1(secC[]) is false.
+RESULT not attacker_p1(secS[]) is false.
+RESULT not attacker_p1(nameC[]) is false.
+RESULT inj-event(cDone(t)) ==> inj-event(sDone(t,dpk(skCd[]),epk(skCe[]))) is false.
+RESULT (even event(cDone(t)) ==> event(sDone(t,dpk(skCd[]),epk(skCe[]))) is false.)
+RESULT inj-event(sDone(t,dpk(skCd[]),epk(skCe[]))) ==> inj-event(cSent(t)) is false.
+RESULT (even event(sDone(t,dpk(skCd[]),epk(skCe[]))) ==> event(cSent(t)) is false.)
+RESULT event(answer(m,dpk(skCd[]))) ==> event(knock(m)) is false.
+手順の検証: 全部合格

@@ -1,0 +1,22 @@
+(* 登録（ペアリング）の道。宣言は handshake.pv.in の先頭（@BREAK@ まで）を使い回す。
+   CODE は QR の合言葉。機械はまだ相手を知らず、画面の番号（相手の公開鍵から作る）が本人の携帯と同じときだけ「はい」が押される *)
+free zero: bitstring. const KNOCK, FRESH: bitstring. free CODE: bitstring [private]. free skSd, skCd: dsask [private]. free skSe, skCe: edsk [private]. free secF: bitstring [private].
+free eyes: channel @EYES@.      (* 本人の目。公開の線にすると「番号を見ずに、はいを押す」のと同じ *)
+event enrolled(dsapk, edpk). event kept(bitstring).
+query attacker(secF).      (* 新しい合言葉は、コードを見た人にも、あとで鍵を盗んだ人にも分からない *)
+query a: dsapk, b: edpk; event(enrolled(a, b)) ==> a = dpk(skCd) && b = epk(skCe).      (* 登録されるのは本人の携帯だけ *)
+query f: bitstring; event(kept(f)).      (* 登録できる道がある（false が正しい） *)
+let client =
+  new sk: kemsk; new x: exp_; new nc: bitstring; let m1 = (nc, seal(kdf(nc, CODE, KNOCK), (TSU1, kpk(sk), ex(g, x)))) in out(net, m1);
+  in(net, m2: bitstring); let (ct: bitstring, gy: grp, ns: bitstring) = m2 in let T = H(H(zero, m1), m2) in let ss = (decaps(sk, ct), ex(gy, x), CODE) in let ms = k2b(kdf(T, ss, MS)) in
+  in(net, a1: bitstring); let (pS: dsapk, pSe: edpk, s1: bitstring, s2: bitstring) = open_(kdf(T, ss, (HS, S2C)), a1) in if pS = dpk(skSd) then if pSe = epk(skSe) then if dver(pS, (SRV, T), s1) then if ever(pSe, (SRV, T), s2) then
+  let T2 = H(T, (pS, pSe, s1, s2)) in let c1 = dsig(skCd, (CLI, T2)) in let c2 = esig(skCe, (CLI, T2)) in let me = (dpk(skCd), epk(skCe), c1, c2) in let T3 = H(T2, me) in out(net, seal(kdf(T, ss, (HS, C2S)), me));
+  out(eyes, (dpk(skCd), epk(skCe))); in(net, k: bitstring); let (=OK, hello: bitstring) = open_(kdf(T3, ms, S2C), k) in let f = k2b(kdf(T3, ms, FRESH)) in event kept(f); out(net, seal(kdf(zero, f, KNOCK), secF)).
+let server =
+  in(net, m1: bitstring); let (nc: bitstring, box: bitstring) = m1 in let (=TSU1, ek: kempk, gx: grp) = open_(kdf(nc, CODE, KNOCK), box) in
+  new r: bitstring; new y: exp_; new ns: bitstring; let m2 = (kct(ek, r), ex(g, y), ns) in out(net, m2); let T = H(H(zero, m1), m2) in let ss = (kss(ek, r), ex(gx, y), CODE) in let ms = k2b(kdf(T, ss, MS)) in
+  let s1 = dsig(skSd, (SRV, T)) in let s2 = esig(skSe, (SRV, T)) in let me = (dpk(skSd), epk(skSe), s1, s2) in out(net, seal(kdf(T, ss, (HS, S2C)), me)); let T2 = H(T, me) in
+  in(net, a2: bitstring); let (pC: dsapk, pCe: edpk, c1: bitstring, c2: bitstring) = open_(kdf(T, ss, (HS, C2S)), a2) in if dver(pC, (CLI, T2), c1) then if ever(pCe, (CLI, T2), c2) then let T3 = H(T2, (pC, pCe, c1, c2)) in
+  in(eyes, (=pC, =pCe)); event enrolled(pC, pCe); new hello: bitstring; out(net, seal(kdf(T3, ms, S2C), (OK, hello))).
+process
+  out(net, (dpk(skSd), epk(skSe), dpk(skCd), epk(skCe))); @LEAK@ ( !client | !server | phase 1; out(net, (CODE, skSd, skSe, skCd, skCe)) )

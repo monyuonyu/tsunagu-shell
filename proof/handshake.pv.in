@@ -1,0 +1,48 @@
+(* tsunagu の握手（docs/protocol.md）を、通信路を好きに読み書きできる攻撃者を相手に確かめる。
+   run.sh が @BREAK@ を差し替え、「片方の暗号が完全に破れた世界」も試す *)
+free net: channel. free sec: channel [private].
+type kemsk. type kempk. type exp_. type grp. type dsask. type dsapk. type edsk. type edpk. type key. type role.
+const g: grp. const SRV, CLI: role. const TSU1, OK: bitstring. const HS, C2S, S2C, MS: bitstring.
+(* ML-KEM *) fun kpk(kemsk): kempk. fun kct(kempk, bitstring): bitstring. fun kss(kempk, bitstring): bitstring.
+reduc forall s: kemsk, r: bitstring; decaps(s, kct(kpk(s), r)) = kss(kpk(s), r).
+(* X25519 *) fun ex(grp, exp_): grp. equation forall x: exp_, y: exp_; ex(ex(g, x), y) = ex(ex(g, y), x).
+(* 署名 2 種 *) fun dpk(dsask): dsapk. fun dsig(dsask, bitstring): bitstring. reduc forall s: dsask, m: bitstring; dver(dpk(s), m, dsig(s, m)) = true.
+fun epk(edsk): edpk. fun esig(edsk, bitstring): bitstring. reduc forall s: edsk, m: bitstring; ever(epk(s), m, esig(s, m)) = true.
+reduc forall s: dsask, m: bitstring; dmsg(dsig(s, m)) = m. reduc forall s: edsk, m: bitstring; emsg(esig(s, m)) = m.
+(* 鍵を作る・封をする *) fun H(bitstring, bitstring): bitstring. fun kdf(bitstring, bitstring, bitstring): key. fun k2b(key): bitstring [data, typeConverter].
+fun seal(key, bitstring): bitstring. reduc forall k: key, m: bitstring; open_(k, seal(k, m)) = m.
+@BREAK@
+free zero: bitstring. const KNOCK: bitstring. free pskC, pskE: bitstring [private].   (* 合言葉。pskE は攻撃者が持つ登録者の分 *)
+free skSd, skCd: dsask [private]. free skSe, skCe: edsk [private]. free secC, secS: bitstring [private]. free nameC: bitstring [private].
+event knock(bitstring). event answer(bitstring, dsapk). event cDone(bitstring). event sDone(bitstring, dsapk, edpk). event cSent(bitstring).
+query attacker(secC). query attacker(secS). query attacker(nameC).
+query t: bitstring; inj-event(cDone(t)) ==> inj-event(sDone(t, dpk(skCd), epk(skCe))).
+query t: bitstring; inj-event(sDone(t, dpk(skCd), epk(skCe))) ==> inj-event(cSent(t)).
+query m: bitstring; event(answer(m, dpk(skCd))) ==> event(knock(m)).      (* 合言葉を知らない相手には返事をしない。@PSK@ のときは偽が正しい *)
+query t: bitstring; event(cDone(t)).      (* 正しくつながる道があること（false が正しい） *)
+
+let client(pS: dsapk, pSe: edpk) =
+  new sk: kemsk; new x: exp_; new nc: bitstring; let m1 = (nc, seal(kdf(nc, pskC, KNOCK), (TSU1, kpk(sk), ex(g, x)))) in event knock(m1); out(net, m1);
+  in(net, m2: bitstring); let (ct: bitstring, gy: grp, ns: bitstring) = m2 in
+  let T = H(H(zero, m1), m2) in let ss = (decaps(sk, ct), ex(gy, x), pskC) in
+  let ms = k2b(kdf(T, ss, MS)) in
+  in(net, a1: bitstring); let (=pS, =pSe, s1: bitstring, s2: bitstring) = open_(kdf(T, ss, (HS, S2C)), a1) in
+  if dver(pS, (SRV, T), s1) then if ever(pSe, (SRV, T), s2) then
+  let T2 = H(T, (pS, pSe, s1, s2)) in let c1 = dsig(skCd, (CLI, T2)) in let c2 = esig(skCe, (CLI, T2)) in
+  let me = (dpk(skCd), epk(skCe), nameC, c1, c2) in let T3 = H(T2, me) in event cSent(T3); out(net, seal(kdf(T, ss, (HS, C2S)), me));
+  in(net, k: bitstring); let (=OK, n0: bitstring) = open_(kdf(T3, ms, S2C), k) in event cDone(T3); out(net, seal(kdf(T3, ms, C2S), (n0, secC))).
+
+let server(pC: dsapk, pCe: edpk, psk: bitstring, mine: bool) =      (* mine: 相手が本人の端末のとき。もう 1 人は攻撃者が鍵を持つ登録者 *)
+  in(net, m1: bitstring); let (nc: bitstring, box: bitstring) = m1 in let (=TSU1, ek: kempk, gx: grp) = open_(kdf(nc, psk, KNOCK), box) in event answer(m1, pC);
+  new r: bitstring; new y: exp_; new ns: bitstring; let m2 = (kct(ek, r), ex(g, y), ns) in out(net, m2);
+  let T = H(H(zero, m1), m2) in let ss = (kss(ek, r), ex(gx, y), psk) in let ms = k2b(kdf(T, ss, MS)) in
+  let s1 = dsig(skSd, (SRV, T)) in let s2 = esig(skSe, (SRV, T)) in let me = (dpk(skSd), epk(skSe), s1, s2) in out(net, seal(kdf(T, ss, (HS, S2C)), me)); let T2 = H(T, me) in
+  in(net, a2: bitstring); let (=pC, =pCe, nm: bitstring, c1: bitstring, c2: bitstring) = open_(kdf(T, ss, (HS, C2S)), a2) in
+  if dver(pC, (CLI, T2), c1) then if ever(pCe, (CLI, T2), c2) then let T3 = H(T2, (pC, pCe, nm, c1, c2)) in
+  event sDone(T3, pC, pCe); new n0: bitstring; if mine then (out(net, seal(kdf(T3, ms, S2C), (OK, n0))); in(net, z: bitstring); let (=n0, w: bitstring) = open_(kdf(T3, ms, C2S), z) in out(net, seal(kdf(T3, ms, S2C), secS))) else out(net, seal(kdf(T3, ms, S2C), (OK, n0))).
+
+process
+  out(net, (dpk(skSd), epk(skSe), dpk(skCd), epk(skCe)));     (* 公開鍵は知られている前提 *)
+  new eD: dsask; new eE: edsk; out(net, (eD, eE, pskE)); @LEAK@
+  ( !client(dpk(skSd), epk(skSe)) | !server(dpk(skCd), epk(skCe), pskC, true) | !server(dpk(eD), epk(eE), pskE, false)
+  | phase 1; out(net, (skSd, skSe, skCd, skCe)) )              (* あとで本人の鍵が全部盗まれても、過去の会話は読めないこと *)

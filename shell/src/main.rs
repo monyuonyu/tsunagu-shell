@@ -34,7 +34,7 @@ fn run(s: TcpStream, se: Session, who: &str, dir: &Path, ok: impl Fn() -> bool +
     pty::done(pid); end.store(true, SeqCst); if st.is_some() { bye(&out) } else if let Ok(g) = out.lock() { let _ = g.0.shutdown(Shutdown::Both); }      // 取り消し・切れたときは待たない
 }
 /// 相手が受け取り終えて閉じるまで待ってから閉じる（先に閉じると、まだ届いていない分が捨てられることがある）。待つのは 60 秒まで
-/// 送る向きだけを先に閉じることはしない。Windows（26300 で確認）は、そのあと相手がまだ読んでいても「相手も閉じた」と返すことがあり、残りが捨てられる
+/// 送る向きだけを先に閉じることはしない。通信に割り込むソフト（AdGuard for Windows の「localhost をフィルタリングする」で確認）があると、閉じた合図の扱いが壊れて残りが捨てられることがある
 fn bye(out: &Out) {
     let Ok(Ok(mut s)) = out.lock().map(|g| g.0.try_clone()) else { return }; let _ = s.set_read_timeout(Some(Duration::from_secs(1))); let (t, mut b) = (Instant::now(), [0; 4096]);
     while t.elapsed() < Duration::from_secs(60) { match s.read(&mut b) { Ok(0) => break, Err(e) if !matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => break, _ => () } } let _ = s.shutdown(Shutdown::Both);

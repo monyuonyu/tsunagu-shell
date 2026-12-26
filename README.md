@@ -29,13 +29,13 @@ Teleport の `tsh`、Tiny SHell とは関係ありません。
 
 ```
 sha256sum -c SHA256SUMS --ignore-missing
-install -m 755 tsh-v0.3.0-linux-x86_64 ~/.local/bin/tsh
+install -m 755 tsh-v0.4.0-linux-x86_64 ~/.local/bin/tsh
 ```
 
 配布物は、このリポジトリの GitHub Actions がソースから組み立てた物です。どのコミットから作られたかは、次で確かめられます。
 
 ```
-gh attestation verify tsh-v0.3.0-linux-x86_64 -R monyuonyu/tsunagu-tsh
+gh attestation verify tsh-v0.4.0-linux-x86_64 -R monyuonyu/tsunagu-tsh
 ```
 
 Windows 版は署名が無いので、SmartScreen の警告が出たり、止められたりすることがあります。遠隔操作のソフトなので、ウイルス対策ソフトが疑わしいと判定することもあります。
@@ -61,6 +61,7 @@ tsh box                      # 端末として入る
 tsh box -- uname -a          # 命令を 1 つ
 tsh cp a.txt box:docs/       # 送る
 tsh cp box:docs/a.txt .      # もらう
+tsh cp -r 写真 box:docs/      # フォルダーごと（もらうときも -r）
 tsh box -L 8080:localhost:80 # 手元の 8080 番を、相手から見た localhost:80 へ（止めるまで続く）
 tsh box -D 1080              # 手元の 1080 番を SOCKS5 の出口に（通信は相手の機械から出る）
 tsh --list                   # 登録の一覧
@@ -75,6 +76,14 @@ tsh --remove 名前             # 取り消す（使っている最中でも切�
 引数なしで開くと、相手の一覧と、相手の画面を映して操作する窓が出ます。文字とファイルのコピー・貼り付けもできます。
 
 **ただし、画面を見せる側のソフトはまだ公開していません。** 今のところ、この窓だけでは画面の操作は使えません。命令とファイルには関係ありません。
+
+## フォルダーの受け渡しの注意
+- 両方の機械に v0.4.0 以降が要ります
+- 先が今あるフォルダーなら、その中に元と同じ名前で入ります。無ければ、その名前で作ります
+- 同じ名前のファイルは入れ替えます。先にしか無い物は消しません
+- リンクは写しません。写せなかった物は名前を出し、終わりの番号を 1 にします
+- 途中で切れたら、そこまでに写した分は残ります。続きからではなく、はじめから写し直します
+- 日付はファイルだけ写します。権限は Linux どうしのときだけ写ります
 
 ## ポートの受け渡しの注意
 - 両方の機械に v0.3.0 以降が要ります
@@ -102,6 +111,7 @@ cargo test --release
 python3 test/tsh_test.py        # Linux。この機体の中だけで通しの試験
 python test/win_loop_test.py tsh.exe   # Windows。同じく、この機体の中だけ
 python3 test/fwd_test.py [tsh]  # ポートの受け渡し。Linux・Windows 共通
+python3 test/dir_test.py [tsh]  # フォルダーの受け渡し。同じく共通
 ```
 Windows 版は `--target x86_64-pc-windows-gnu`（MinGW が要ります）、配布の Linux 版は `--target x86_64-unknown-linux-musl` です。
 

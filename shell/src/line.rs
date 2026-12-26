@@ -1,0 +1,49 @@
+//! 画面を見る線。相手（tsunagu）の画面を受け取り、操作とクリップボードを送る。窓の作りには関わらない
+use std::{collections::VecDeque, fs::{self, File}, io::{Read, Write}, net::{Shutdown, TcpStream}, path::{Path, PathBuf}, sync::{mpsc::{channel, Receiver, RecvTimeoutError, Sender}, Arc, Mutex}, time::{Duration, Instant, SystemTime}}; use tsunagu_net::{core::proto::{Session, Tx, MAX}, *};
+/// 窓への知らせ
+pub enum Tell { Size(usize, usize, String), /// 絵（場所と JPEG）。描き終えたら ack(番号)
+    Tiles(u32, Vec<(i32, i32, i32, i32, Vec<u8>)>), Say(String), /// 相手の画面に入れない
+    Dark(String), End(String), /// 相手がコピーした物を、手元のクリップボードへ
+    Text(String), Files(Vec<PathBuf>) }
+pub enum Job { Reply(Vec<u8>), /// 相手のコピーを待つ。待つ用意ができたら合図
+    Copy(Sender<()>), Text(String, Sender<bool>), /// 送るファイル。true なら、入れたあとに相手で Ctrl＋V
+    Files(Vec<PathBuf>, bool), Stop }
+#[derive(Clone)] pub struct Line { tx: Arc<Mutex<(TcpStream, Tx, [u8; 5])>>, pub job: Sender<Job> }
+impl Line {
+    pub fn send(&self, m: &[u8]) -> bool { let Ok(mut g) = self.tx.lock() else { return false }; let (s, t, last) = &mut *g; if m[0] == 0x10 { last.copy_from_slice(m) } let ok = write(s, t, m).is_some(); if !ok { let _ = s.shutdown(Shutdown::Both); } ok }
+    pub fn ack(&self, n: u32) { self.send(&[&[0x10][..], &n.to_le_bytes()].concat()); } pub fn mouse(&self, x: u16, y: u16) { self.send(&[&[0x11][..], &x.to_le_bytes(), &y.to_le_bytes()].concat()); } pub fn button(&self, b: u8, d: bool) { self.send(&[0x12, b, d as u8]); } pub fn wheel(&self, x: i16, y: i16) { self.send(&[&[0x13][..], &x.to_le_bytes(), &y.to_le_bytes()].concat()); } pub fn key(&self, k: u16, d: bool) { self.send(&[0x14, k as u8, (k >> 8) as u8, d as u8]); }
+    pub fn text(&self, t: &str) { self.send(&[&[0x15][..], t.as_bytes()].concat()); } /// 相手の Ctrl＋V
+    pub fn paste(&self) { self.key(17, true); self.key(86, true); self.key(86, false); self.key(17, false) }
+    pub fn close(&self) { if let Ok(g) = self.tx.lock() { let _ = g.0.shutdown(Shutdown::Both); } }
+}
+pub fn start(s: TcpStream, se: Session, tell: impl Fn(Tell) + Send + Clone + 'static) -> Option<Line> {
+    let Session { tx, mut rx, .. } = se; let mut r = s.try_clone().ok()?; r.set_read_timeout(Some(Duration::from_secs(30))).ok()?; s.set_write_timeout(Some(Duration::from_secs(20))).ok()?; let (job, jobs) = channel(); let l = Line { tx: Arc::new(Mutex::new((s, tx, [0x10, 0, 0, 0, 0]))), job: job.clone() };
+    let (l2, t2) = (l.clone(), tell.clone()); std::thread::spawn(move || courier(jobs, l2, t2)); let l3 = l.clone();
+    std::thread::spawn(move || { let mut t = Instant::now(); loop { std::thread::sleep(Duration::from_millis(500)); if t.elapsed().as_secs() >= 15 { t = Instant::now(); let m = l3.tx.lock().map(|g| g.2).unwrap_or([0x10, 0, 0, 0, 0]); if !l3.send(&m) { return } } } });      // 生きている合図
+    std::thread::spawn(move || { let u = |d: &[u8], i: usize| u16::from_le_bytes([d[i], d[i + 1]]); let mut why = "切れました"; while let Some(m) = read(&mut r, &mut rx, MAX) { match m.first() {
+        Some(1) if m.len() >= 5 => tell(Tell::Size(u(&m, 1) as usize, u(&m, 3) as usize, String::from_utf8_lossy(&m[5..]).into_owned())), Some(2) if m.len() >= 5 => { let mut v = vec![]; let mut i = 5; while i + 12 <= m.len() { let n = u32::from_le_bytes(m[i + 8..i + 12].try_into().unwrap()) as usize; if n > m.len() - i - 12 { break } v.push((u(&m, i) as i32, u(&m, i + 2) as i32, u(&m, i + 4) as i32, u(&m, i + 6) as i32, m[i + 12..i + 12 + n].to_vec())); i += 12 + n } tell(Tell::Tiles(u32::from_le_bytes(m[1..5].try_into().unwrap()), v)) }
+        Some(3) => tell(Tell::Dark(String::from_utf8_lossy(&m[1..]).into_owned())), Some(4) => { why = "相手の画面で「いいえ」が押されました"; break } Some(5..=7) => { let _ = job.send(Job::Reply(m)); } _ => () } } let _ = r.shutdown(Shutdown::Both); let _ = job.send(Job::Stop); tell(Tell::End(why.into())) }); Some(l)
+}
+
+// ── クリップボードの係。頼まれた順に 1 つずつ
+struct Desk { r: Receiver<Job>, later: VecDeque<Job>, l: Line }
+impl Desk { fn next(&mut self) -> Option<Job> { self.later.pop_front().or_else(|| self.r.recv().ok()) }
+    /// 返事を待つ。その間に来た頼みは、あとに回す
+    fn reply(&mut self, t: Duration, want: impl Fn(&[u8]) -> bool) -> Option<Vec<u8>> { let end = Instant::now() + t; loop { match self.r.recv_timeout(end.saturating_duration_since(Instant::now())) { Ok(Job::Reply(m)) => if want(&m) { return Some(m) }, Ok(j) => self.later.push_back(j), Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => return None } } } }
+pub fn size(n: u64) -> String { if n < 1 << 20 { format!("{} KB", n.div_ceil(1024)) } else { format!("{:.1} MB", n as f64 / 1048576.0) } }
+fn courier(r: Receiver<Job>, l: Line, tell: impl Fn(Tell)) { let mut d = Desk { r, later: VecDeque::new(), l }; while let Some(j) = d.next() { match j {
+    Job::Stop => return, Job::Reply(_) => (), Job::Text(t, ok) => { let n = d.l.send(&[&[0x17][..], t.as_bytes()].concat()).then(|| d.reply(Duration::from_secs(5), |m| m[0] == 5 && matches!(m.get(1), Some(0 | 2 | 3)))).flatten().map_or(0, |m| m[1]); if n == 3 { tell(Tell::Say("サインインの画面なので、欄に打ち込みました".into())) } let _ = ok.send(n == 2 || n == 0); }
+    Job::Files(v, now) => match up(&mut d, &v, &tell) { Ok(()) => if now { d.l.paste(); tell(Tell::Say(String::new())) } else { tell(Tell::Say("相手に入れました。貼りたい場所で Ctrl＋V を押してください".into())) }, Err(e) => tell(Tell::Say(e)) },
+    Job::Copy(go) => { d.l.send(&[0x18, 1]); let _ = go.send(()); let Some(m) = d.reply(Duration::from_secs(8), |m| m[0] == 5) else { continue }; match m.get(1) { Some(1) => tell(Tell::Text(String::from_utf8_lossy(&m[2..]).into_owned())), Some(5) if m.len() > 4 => match down(&mut d, &m, &tell) { Ok(v) => { tell(Tell::Say(String::new())); tell(Tell::Files(v)) } Err(e) => tell(Tell::Say(e)) }, Some(8) => tell(Tell::Say("フォルダーは、まだコピーできません".into())), _ => () } }
+} } }
+fn up(d: &mut Desk, v: &[PathBuf], tell: &impl Fn(Tell)) -> Result<(), String> { let e = |p: &Path, e: std::io::Error| format!("{} を読めません（{e}）", p.display()); let mut all = 0; for p in v { let m = fs::metadata(p).map_err(|x| e(p, x))?; if !m.is_file() { return Err("フォルダーは、まだ送れません".into()) } all += m.len() } if all > 4 << 30 { return Err("一度に送れるのは 4 GB までです".into()) }
+    let (mut done, mut t) = (0u64, Instant::now()); let mut b = vec![0; 131072]; for p in v { let mut f = File::open(p).map_err(|x| e(p, x))?; let n = f.metadata().map_err(|x| e(p, x))?.len(); let name: String = p.file_name().unwrap_or_default().to_string_lossy().chars().take(120).collect(); let gone = || "途中で切れました".to_string(); if !d.l.send(&[&[0x19][..], &n.to_le_bytes(), name.as_bytes()].concat()) { return Err(gone()) }
+        let mut left = n; while left > 0 { let k = f.read(&mut b[..131072.min(left as usize)]).map_err(|x| e(p, x))?; if k == 0 { break } if !d.l.send(&[&[0x1a][..], &b[..k]].concat()) { return Err(gone()) } left -= k as u64; done += k as u64; if t.elapsed().as_millis() > 150 { t = Instant::now(); tell(Tell::Say(format!("送っています {}%（{}）", done * 100 / all.max(1), size(all)))) } } }
+    d.l.send(&[0x1b]); match d.reply(Duration::from_secs(120), |m| m[0] == 5 && matches!(m.get(1), Some(4 | 9))) { Some(m) if m[1] == 4 => Ok(()), Some(m) => Err(format!("相手が受け取れませんでした: {}", String::from_utf8_lossy(&m[2..]))), None => Err("相手から返事がありません".into()) } }
+pub fn safe(n: &str) -> String { let n = n.rsplit(['/', '\\']).next().unwrap_or(""); let s: String = n.chars().map(|c| if c.is_control() || "<>:\"|?*".contains(c) { '_' } else { c }).take(120).collect(); let s = s.trim_end_matches(['.', ' ']).trim_start_matches(' '); let b = s.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase(); if s.is_empty() { "file".into() } else if matches!(&b[..], "CON" | "PRN" | "AUX" | "NUL") || b.len() == 4 && (b.starts_with("COM") || b.starts_with("LPT")) && b.ends_with(|c: char| c.is_ascii_digit()) { format!("_{s}") } else { s.into() } }
+/// 相手がコピーしたファイルを、手元の一時フォルダへ写す
+fn down(d: &mut Desk, m: &[u8], tell: &impl Fn(Tell)) -> Result<Vec<PathBuf>, String> { let l = String::from_utf8_lossy(&m[4..]).into_owned(); let l: Vec<(String, u64)> = l.lines().filter_map(|x| x.rsplit_once('\t').and_then(|(a, b)| Some((a.to_owned(), b.parse().ok()?)))).collect(); let all: u64 = l.iter().map(|x| x.1).sum(); if all > 4 << 30 { return Err("一度にもらえるのは 4 GB までです".into()) }
+    let e = |e: std::io::Error| format!("手元に置けません（{e}）"); let root = std::env::temp_dir().join("tsh-clip"); fs::create_dir_all(&root).map_err(e)?; for x in fs::read_dir(&root).map_err(e)?.flatten() { if x.metadata().and_then(|m| m.modified()).is_ok_and(|t| SystemTime::now().duration_since(t).is_ok_and(|d| d > Duration::from_secs(86400))) { let _ = fs::remove_dir_all(x.path()); } }      // 1 日たった物は消す
+    let dir = (0..100).map(|n| root.join(format!("{}-{n}", now()))).find(|p| fs::create_dir(p).is_ok()).ok_or("手元に置けません")?; let (mut out, mut done, mut t) = (vec![], 0u64, Instant::now());
+    let r = (|| { for (i, (n, len)) in l.iter().enumerate() { let s = safe(n); let mut p = dir.join(&s); let mut k = 2; while p.exists() { p = dir.join(format!("{k} {s}")); k += 1 } let mut f = File::create_new(&p).map_err(e)?; let i = i as u16; let mut at = 0; let mut sent = 0; while at < *len { while sent < *len && sent < at + (4 << 20) { d.l.send(&[&[0x1c][..], &i.to_le_bytes(), &sent.to_le_bytes()].concat()); sent += 1 << 20 }      // 4 つ先まで頼んでおく
+            let m = d.reply(Duration::from_secs(30), |m| m[0] == 6 || m[0] == 7).ok_or("途中で返事がなくなりました")?; if m[0] == 7 || m.len() < 11 || m[1..3] != i.to_le_bytes() || m[3..11] != at.to_le_bytes() || m.len() as u64 - 11 != (*len - at).min(1 << 20) { return Err(format!("{n} を読めないか、途中で変わりました")) } f.write_all(&m[11..]).map_err(e)?; at += m.len() as u64 - 11; done += m.len() as u64 - 11; if t.elapsed().as_millis() > 150 { t = Instant::now(); tell(Tell::Say(format!("もらっています {}%（{}）", done * 100 / all.max(1), size(all)))) } } out.push(p) } Ok(()) })(); if let Err(e) = r { let _ = fs::remove_dir_all(&dir); return Err(e) } Ok(out) }

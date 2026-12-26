@@ -14,23 +14,30 @@ Teleport の `tsh`、Tiny SHell とは関係ありません。
 - 端末として入る（待つ側が Linux のとき）
 - ファイルを写す（途中で切れても半端な物を残さない）
 - 登録していない相手には何も返さず切る
+- Windows では、引数なしで開くと窓が出る（下の「画面の窓」）
 
 | | つなぐ側 | 待つ側 |
 |---|---|---|
 | Linux（x86_64） | 命令・端末・ファイル | 命令・端末・ファイル |
 | Windows（x86_64） | 命令・ファイル | 命令（PowerShell）・ファイル。端末としてはまだ入れない |
 
-つなぐ側としての Windows は、まだ十分に試していません。ポートフォワードはまだありません。
+ポートフォワードはまだありません。
 
 ## 入れ方
 [Releases](https://github.com/monyuonyu/tsunagu-tsh/releases) から取り、`SHA256SUMS` と照らし合わせます。Linux 版は静的リンクなので、そのまま動きます。
 
 ```
 sha256sum -c SHA256SUMS --ignore-missing
-install -m 755 tsh-v0.1.0-linux-x86_64 ~/.local/bin/tsh
+install -m 755 tsh-v0.2.0-linux-x86_64 ~/.local/bin/tsh
 ```
 
-Windows 版は署名が無いので、SmartScreen の警告が出たり、止められたりすることがあります。
+配布物は、このリポジトリの GitHub Actions がソースから組み立てた物です。どのコミットから作られたかは、次で確かめられます。
+
+```
+gh attestation verify tsh-v0.2.0-linux-x86_64 -R monyuonyu/tsunagu-tsh
+```
+
+Windows 版は署名が無いので、SmartScreen の警告が出たり、止められたりすることがあります。遠隔操作のソフトなので、ウイルス対策ソフトが疑わしいと判定することもあります。
 
 ## 使い方
 待つ側で、家の中か VPN の番地を指定して待ちます。**起こした人の権限で、登録した相手の命令が何でも動きます。**
@@ -61,6 +68,11 @@ tsh --remove 名前             # 取り消す（使っている最中でも切�
 
 鍵と一覧は、Linux は `~/.config/tsh`、Windows は `%LOCALAPPDATA%\tsh` にあります（`TSH_DIR` で変えられます）。
 
+## 画面の窓（Windows、試作）
+引数なしで開くと、相手の一覧と、相手の画面を映して操作する窓が出ます。文字とファイルのコピー・貼り付けもできます。
+
+**ただし、画面を見せる側のソフトはまだ公開していません。** 今のところ、この窓だけでは画面の操作は使えません。命令とファイルには関係ありません。
+
 ## 知っておいてほしいこと
 - 登録した相手は、待つ側を起こした人と同じことができます。盗まれた機械の鍵は、取り消すまで使えます
 - 待つ側は、動かした命令を `serve/log.txt` に残します。命令の中に秘密を書かないでください
@@ -79,6 +91,7 @@ ML-KEM-1024 と X25519、ML-DSA-87 と Ed25519 を重ね、ChaCha20-Poly1305 で
 cargo build --release -p tsunagu-shell
 cargo test --release
 python3 test/tsh_test.py        # Linux。この機体の中だけで通しの試験
+python test/win_loop_test.py tsh.exe   # Windows。同じく、この機体の中だけ
 ```
 Windows 版は `--target x86_64-pc-windows-gnu`（MinGW が要ります）、配布の Linux 版は `--target x86_64-unknown-linux-musl` です。
 

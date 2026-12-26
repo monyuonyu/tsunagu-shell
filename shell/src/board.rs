@@ -1,0 +1,15 @@
+//! 手元の Windows のクリップボード（文字とファイル）
+use std::{ffi::c_void, os::windows::ffi::{OsStrExt, OsStringExt}, path::PathBuf, ptr::null_mut, time::Duration}; type H = isize; type P = *mut c_void;
+#[link(name = "user32")] extern "system" { fn OpenClipboard(h: H) -> i32; fn CloseClipboard() -> i32; fn EmptyClipboard() -> i32; fn GetClipboardData(f: u32) -> H; fn SetClipboardData(f: u32, h: H) -> H; fn GetClipboardSequenceNumber() -> u32; fn RegisterClipboardFormatW(n: *const u16) -> u32; }
+#[link(name = "kernel32")] extern "system" { fn GlobalLock(h: H) -> P; fn GlobalUnlock(h: H) -> i32; fn GlobalAlloc(f: u32, n: usize) -> H; fn GlobalSize(h: H) -> usize; } #[link(name = "shell32")] extern "system" { fn DragQueryFileW(h: H, i: u32, b: *mut u16, n: u32) -> u32; }
+pub enum Got { Text(String), Files(Vec<PathBuf>), No } pub fn seq() -> u32 { unsafe { GetClipboardSequenceNumber() } }
+fn open(h: H) -> bool { for _ in 0..20 { if unsafe { OpenClipboard(h) } != 0 { return true } std::thread::sleep(Duration::from_millis(25)) } false }
+fn part<T>(k: u32, f: impl FnOnce(H, P) -> T) -> Option<T> { unsafe { let h = GetClipboardData(k); let p = if h == 0 { null_mut() } else { GlobalLock(h) }; let r = (!p.is_null()).then(|| f(h, p)); if !p.is_null() { GlobalUnlock(h); } r } }
+pub fn take(w: H) -> Got { if !open(w) { return Got::No } unsafe {
+    let f = part(15, |h, _| { let n = DragQueryFileW(h, u32::MAX, null_mut(), 0).min(2000); (0..n).map(|i| { let mut b = vec![0u16; DragQueryFileW(h, i, null_mut(), 0) as usize + 1]; let k = DragQueryFileW(h, i, b.as_mut_ptr(), b.len() as u32) as usize; PathBuf::from(std::ffi::OsString::from_wide(&b[..k])) }).collect::<Vec<_>>() });
+    let r = match f { Some(v) if !v.is_empty() => Got::Files(v), _ => part(13, |h, p| { let v = std::slice::from_raw_parts(p.cast::<u16>(), (GlobalSize(h) / 2).min(1 << 20)); String::from_utf16_lossy(&v[..v.iter().position(|c| *c == 0).unwrap_or(v.len())]).replace("\r\n", "\n") }).map_or(Got::No, Got::Text) }; CloseClipboard(); r } }
+fn global(b: &[u8]) -> H { unsafe { let h = GlobalAlloc(2, b.len()); let p = GlobalLock(h); if p.is_null() { return 0 } std::ptr::copy_nonoverlapping(b.as_ptr(), p.cast(), b.len()); GlobalUnlock(h); h } }
+fn set(w: H, v: &[(u32, Vec<u8>)]) -> bool { if !open(w) { return false } unsafe { EmptyClipboard(); let mut ok = true; for (k, b) in v { ok &= SetClipboardData(*k, global(b)) != 0 } CloseClipboard(); ok } }
+pub fn text(w: H, t: &str) -> bool { set(w, &[(13, t.replace('\0', "").replace("\r\n", "\n").replace('\n', "\r\n").encode_utf16().chain([0]).flat_map(|c| c.to_le_bytes()).collect())]) }
+/// エクスプローラーでコピーしたのと同じ形で入れる
+pub fn files(w: H, v: &[PathBuf]) -> bool { let mut b: Vec<u8> = [20u32, 0, 0, 0, 1].iter().flat_map(|x| x.to_le_bytes()).collect(); for p in v { for c in p.as_os_str().encode_wide().chain([0]) { b.extend_from_slice(&c.to_le_bytes()) } } b.extend_from_slice(&[0, 0]); let n: Vec<u16> = "Preferred DropEffect".encode_utf16().chain([0]).collect(); set(w, &[(15, b), (unsafe { RegisterClipboardFormatW(n.as_ptr()) }, 1u32.to_le_bytes().to_vec())]) }

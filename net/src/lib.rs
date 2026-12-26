@@ -22,8 +22,14 @@ pub fn read(s: &mut TcpStream, se: &mut Rx, max: usize) -> Option<Vec<u8>> { let
 pub fn write(s: &mut TcpStream, se: &mut Tx, m: &[u8]) -> Option<()> { s.write_all(&se.seal(m).ok()?).ok() }
 
 /// 携帯 → 機械
-#[derive(Debug, PartialEq)] pub enum In { Ack(u32), Move(u16, u16), Button(u8, bool), Wheel(i16, i16), Key(u16, bool), Text(String), Quality(u8) }
-pub fn parse(d: &[u8]) -> Option<In> { let u = |i: usize| u16::from_le_bytes([d[i], d[i + 1]]); Some(match (d.first()?, d.len()) { (0x10, 5) => In::Ack(u32::from_le_bytes(d[1..5].try_into().ok()?)), (0x11, 5) => In::Move(u(1), u(3)), (0x12, 3) if d[1] < 3 => In::Button(d[1], d[2] != 0), (0x13, 5) => In::Wheel(u(1) as i16, u(3) as i16), (0x14, 4) => In::Key(u(1), d[3] != 0), (0x15, 2..=4001) => In::Text(std::str::from_utf8(&d[1..]).ok()?.to_owned()), (0x16, 2) => In::Quality(d[1].clamp(20, 95)), _ => return None }) }
+#[derive(Debug, PartialEq)] pub enum In { Ack(u32), Move(u16, u16), Button(u8, bool), Wheel(i16, i16), Key(u16, bool), Text(String), Quality(u8), /// 相手のクリップボードに入れる
+    Clip(String), /// 相手のクリップボードをもらう（true なら、これから変わるのを少し待つ）
+    Want(bool), /// ファイルを送る: 大きさと名前、中身、全部終わり
+    Begin(u64, String), Data(Vec<u8>), End, /// 一覧の何番目を、どこから
+    Fetch(u16, u64) }
+/// クリップボードで渡せる大きさ（文字だけ）
+pub const CLIP: usize = 256 << 10;
+pub fn parse(d: &[u8]) -> Option<In> { let u = |i: usize| u16::from_le_bytes([d[i], d[i + 1]]); Some(match (d.first()?, d.len()) { (0x10, 5) => In::Ack(u32::from_le_bytes(d[1..5].try_into().ok()?)), (0x11, 5) => In::Move(u(1), u(3)), (0x12, 3) if d[1] < 3 => In::Button(d[1], d[2] != 0), (0x13, 5) => In::Wheel(u(1) as i16, u(3) as i16), (0x14, 4) => In::Key(u(1), d[3] != 0), (0x15, 2..=4001) => In::Text(std::str::from_utf8(&d[1..]).ok()?.to_owned()), (0x16, 2) => In::Quality(d[1].clamp(20, 95)), (0x17, 2..) if d.len() <= CLIP + 1 => In::Clip(std::str::from_utf8(&d[1..]).ok()?.to_owned()), (0x18, 1) => In::Want(false), (0x18, 2) => In::Want(true), (0x19, 10..=520) => In::Begin(u64::from_le_bytes(d[1..9].try_into().ok()?), std::str::from_utf8(&d[9..]).ok()?.to_owned()), (0x1a, 2..=200_001) => In::Data(d[1..].to_vec()), (0x1b, 1) => In::End, (0x1c, 11) => In::Fetch(u(1), u64::from_le_bytes(d[3..11].try_into().ok()?)), _ => return None }) }
 pub struct Tile { pub x: u16, pub y: u16, pub w: u16, pub h: u16, pub jpg: Vec<u8> }
 pub fn hello(w: u16, h: u16, name: &str) -> Vec<u8> { [&[1u8][..], &w.to_le_bytes(), &h.to_le_bytes(), name.as_bytes()].concat() }
 pub fn frame(seq: u32, t: &[Tile]) -> Vec<u8> { let mut o = vec![2]; o.extend_from_slice(&seq.to_le_bytes()); for t in t { for v in [t.x, t.y, t.w, t.h] { o.extend_from_slice(&v.to_le_bytes()) } o.extend_from_slice(&(t.jpg.len() as u32).to_le_bytes()); o.extend_from_slice(&t.jpg) } o }
@@ -47,6 +53,6 @@ impl Differ {
         let t = std::thread::spawn(move || { let seen = Default::default(); let mut k = l.accept().unwrap().0; let mut se = accept(&mut k, &s, std::slice::from_ref(&pc), &seen, || ()).unwrap().0; let m = read(&mut k, &mut se.rx, MAX).unwrap(); write(&mut k, &mut se.tx, &m).unwrap(); let mut k = l.accept().unwrap().0; assert!(accept(&mut k, &s, &[pc], &seen, || ()).is_none()) });
         let mut k = TcpStream::connect(a).unwrap(); let mut se = connect(&mut k, &c, &ps).unwrap(); let m = vec![5; 300_000]; write(&mut k, &mut se.tx, &m).unwrap(); assert_eq!(read(&mut k, &mut se.rx, MAX).unwrap(), m); let mut k = TcpStream::connect(a).unwrap(); k.write_all(&[7; M1]).unwrap(); let mut v = Vec::new(); let _ = k.read_to_end(&mut v); assert!(v.is_empty()); t.join().unwrap()
     }
-    #[test] fn bad_input_is_dropped() { for d in [&[][..], &[0x11], &[0x11, 0, 0, 0], &[0x12, 3, 1], &[0x15], &[0x15, 0xff], &[0x99, 1]] { assert_eq!(parse(d), None) } assert_eq!(parse("\u{15}日本".as_bytes()), Some(In::Text("日本".into()))) }
+    #[test] fn bad_input_is_dropped() { for d in [&[][..], &[0x11], &[0x11, 0, 0, 0], &[0x12, 3, 1], &[0x15], &[0x15, 0xff], &[0x99, 1], &[0x17], &[0x17, 0xff], &[0x18, 1, 1], &[0x19; 9], &[0x1a], &[0x1c; 10], &vec![0x17; CLIP + 2]] { assert_eq!(parse(d), None) } assert_eq!(parse("\u{17}あ\nい".as_bytes()), Some(In::Clip("あ\nい".into()))); assert_eq!(parse(&[0x18]), Some(In::Want(false))); assert_eq!(parse("\u{15}日本".as_bytes()), Some(In::Text("日本".into()))) }
     #[test] fn differ() { let (w, h) = (200, 130); let mut d = Differ::new(w, h); let mut p = vec![30; w * h * 4]; assert_eq!(d.step(&p, 80).iter().map(|t| t.w as usize * t.h as usize).sum::<usize>(), w * h); assert!(d.step(&p, 80).is_empty()); p[(129 * w + 199) * 4] = 9; let t = d.step(&p, 80); assert_eq!((t.len(), t[0].x, t[0].y, t[0].w, t[0].h), (1, 192, 128, 8, 2)) }
 }

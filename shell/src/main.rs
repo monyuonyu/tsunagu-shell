@@ -2,7 +2,7 @@
 //!   動かす側: tsh --serve 番地:番号　　tsh --pair 名前（登録のコードを出し、相手の番号を聞く）　　--list　--remove 名前　--renew
 //!   鍵で許す（SSH と同じ）: 頼む側の --key を、動かす側で --allow 名前 鍵。動かす側の --serve-key を、頼む側で --add 名前 番地:番号 鍵
 //!   頼む側:   tsh --add 名前 番地:番号（コードは聞かれる）　　tsh 名前　　tsh 名前 -- 命令　　tsh cp 元 名前:先（逆も）
-#[cfg(unix)] mod pty; #[cfg(windows)] #[path = "win.rs"] mod pty; mod wire;
+#[cfg(unix)] mod pty; #[cfg(windows)] #[path = "win.rs"] mod pty; mod wire; #[cfg(windows)] mod board; #[cfg(windows)] mod gui; #[cfg(windows)] mod line;
 use std::{fs, io::{BufRead, IsTerminal, Read, Write}, net::{Shutdown, TcpListener, TcpStream}, path::{Path, PathBuf}, process::{Command, ExitCode, Stdio}, sync::{atomic::{AtomicBool, AtomicUsize, Ordering::*}, mpsc, Arc, Mutex}, time::{Duration, Instant}}; use tsunagu_net::{book::*, core::proto::{Rx, Session, Tx, MAX}, *}; use wire::{msg, Up};
 type E = Box<dyn std::error::Error>; const IDLE: Duration = Duration::from_secs(45);
 struct Seat(&'static AtomicUsize); impl Drop for Seat { fn drop(&mut self) { self.0.fetch_sub(1, SeqCst); } } fn seat(a: &'static AtomicUsize, max: usize) -> Option<Seat> { let ok = a.fetch_add(1, SeqCst) < max; let s = Seat(a); ok.then_some(s) }
@@ -23,7 +23,7 @@ fn run(s: TcpStream, se: Session, who: &str, dir: &Path, ok: impl Fn() -> bool +
     let (tty, cols, rows, cmd) = loop { match next(&mut r) {
         Some(Up::Get(p)) => { log(dir, &format!("読む {who} {}", p.escape_debug())); let c = match give(&out, Path::new(&p)) { Ok(()) => 0, Err(e) => { put(&out, &msg(0x31, format!("{p}: {e}\n").as_bytes())); 1 } }; put(&out, &msg(0x32, &i32::to_le_bytes(c))); return bye(&out) }
         Some(Up::Put { size, mode, path, leaf }) => { log(dir, &format!("書く {who} {} {size}", path.escape_debug())); let c = match take(&path, &leaf, size, mode, || match next(&mut r) { Some(Up::Data(d)) => Some(d), Some(Up::Alive) => Some(vec![]), _ => None }) { Ok(()) => 0, Err(e) => { put(&out, &msg(0x31, format!("{path}: {e}\n").as_bytes())); 1 } }; put(&out, &msg(0x32, &i32::to_le_bytes(c))); return bye(&out) } Some(Up::Open { tty, cols, rows, cmd }) => break (tty, cols, rows, cmd), Some(Up::Alive) => (), _ => return } }; log(dir, &format!("始め {who} {}", if cmd.is_empty() { "シェル".into() } else { format!("命令 {}", cmd.chars().filter(|c| !c.is_control()).take(200).collect::<String>()) }));
-    let end = Arc::new(AtomicBool::new(false)); beat(&out, &end); let bad = |e: std::io::Error| { put(&out, &msg(0x31, format!("始められません: {e}\n").as_bytes())); put(&out, &msg(0x32, &127i32.to_le_bytes())); };
+    let end = Arc::new(AtomicBool::new(false)); beat(&out, &end); let bad = |e: std::io::Error| { put(&out, &msg(0x31, format!("始められません: {e}\n").as_bytes())); put(&out, &msg(0x32, &127i32.to_le_bytes())); bye(&out) };
     let pump = |mut f: Box<dyn Read + Send>, k: u8| { let o = out.clone(); std::thread::spawn(move || { let mut b = vec![0; 65536]; while let Ok(n @ 1..) = f.read(&mut b) { if !put(&o, &msg(k, &b[..n])) { break } } }) };
     let (mut ch, mut stdin, term, ts) = if tty { match pty::with_tty(&cmd, cols, rows) { Ok((c, m)) => { let (Ok(a), Ok(b)) = (m.try_clone(), m.try_clone()) else { return }; let t = pump(Box::new(a), 0x30); (c, Some(Box::new(b) as Box<dyn Write + Send>), Some(m), vec![t]) } Err(e) => return bad(e) } } else { match pty::plain(&cmd) { Ok(mut c) => { let t = vec![pump(Box::new(c.stdout.take().unwrap()), 0x30), pump(Box::new(c.stderr.take().unwrap()), 0x31)]; let i = c.stdin.take().map(|i| Box::new(i) as Box<dyn Write + Send>); (c, i, None, t) } Err(e) => return bad(e) } };
     let pid = ch.id(); let (o2, e2) = (out.clone(), end.clone()); let (gone, gone_rx) = mpsc::channel::<()>();
@@ -31,11 +31,12 @@ fn run(s: TcpStream, se: Session, who: &str, dir: &Path, ok: impl Fn() -> bool +
         while let Some(m) = next(&mut r) { match m { Up::Data(d) => if q.send(Some(d)).is_err() { break }, Up::Eof => { let _ = q.send(None); } Up::Size(c, w) => if let Some(t) = &term { pty::size(t, c, w) }, Up::Alive => (), Up::Open { .. } | Up::Get(_) | Up::Put { .. } => break } } if !e2.load(SeqCst) { if let Ok(g) = o2.lock() { let _ = g.0.shutdown(Shutdown::Both); } } let _ = gone.send(()); });
     let mut t = Instant::now(); let st = loop { match ch.try_wait() { Ok(Some(s)) => break Some(s), Err(_) => break None, _ => () } let cut = gone_rx.recv_timeout(Duration::from_millis(15)).is_ok() || { t.elapsed() > Duration::from_secs(3) && { t = Instant::now(); !ok() } }; if cut { pty::hangup(pid); for _ in 0..40 { if matches!(ch.try_wait(), Ok(Some(_))) { break } std::thread::sleep(Duration::from_millis(50)) } pty::end(pid); let _ = ch.wait(); break None } };
     if let Some(s) = st { let t = Instant::now(); while ts.iter().any(|t| !t.is_finished()) && t.elapsed() < Duration::from_secs(if tty { 1 } else { 3600 }) { if gone_rx.try_recv().is_ok() || !tty && t.elapsed() > Duration::from_secs(3) && !ok() { break } std::thread::sleep(Duration::from_millis(5)) } #[cfg(unix)] let c = { use std::os::unix::process::ExitStatusExt; s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0)) }; #[cfg(windows)] let c = s.code().unwrap_or(1); end.store(true, SeqCst); put(&out, &msg(0x32, &c.to_le_bytes())); log(dir, &format!("終わり {who} {c}")) } else { log(dir, &format!("切れた {who}")) }
-    pty::done(pid); end.store(true, SeqCst); bye(&out)
+    pty::done(pid); end.store(true, SeqCst); if st.is_some() { bye(&out) } else if let Ok(g) = out.lock() { let _ = g.0.shutdown(Shutdown::Both); }      // 取り消し・切れたときは待たない
 }
 /// 相手が受け取り終えて閉じるまで待ってから閉じる（先に閉じると、まだ届いていない分が捨てられることがある）。待つのは 60 秒まで
+/// 送る向きだけを先に閉じることはしない。Windows（26300 で確認）は、そのあと相手がまだ読んでいても「相手も閉じた」と返すことがあり、残りが捨てられる
 fn bye(out: &Out) {
-    let Ok(Ok(mut s)) = out.lock().map(|g| { let _ = g.0.shutdown(Shutdown::Write); g.0.try_clone() }) else { return }; let _ = s.set_read_timeout(Some(Duration::from_secs(1))); let (t, mut b) = (Instant::now(), [0; 4096]);
+    let Ok(Ok(mut s)) = out.lock().map(|g| g.0.try_clone()) else { return }; let _ = s.set_read_timeout(Some(Duration::from_secs(1))); let (t, mut b) = (Instant::now(), [0; 4096]);
     while t.elapsed() < Duration::from_secs(60) { match s.read(&mut b) { Ok(0) => break, Err(e) if !matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => break, _ => () } } let _ = s.shutdown(Shutdown::Both);
 }
 /// 「~/」は家のフォルダ、頭の無い場所も家のフォルダから
@@ -63,9 +64,15 @@ fn call(dir: &Path, name: &str, first: &[u8], tty: bool, input: Option<Box<dyn R
     if tty { let (o, e) = (out.clone(), end.clone()); std::thread::spawn(move || while !e.load(SeqCst) { std::thread::sleep(Duration::from_millis(250)); let n = pty::window(); if n != (c, w) { (c, w) = n; put(&o, &wire::size(c, w)); } }); }
     let code = loop { let Some(m) = read(&mut r, &mut rx, MAX) else { drop(raw); return Err("線が切れました".into()) }; match (m[0], m.len()) { (0x30, _) => { sink.write_all(&m[1..])?; sink.flush()? } (0x31, _) => std::io::stderr().write_all(&m[1..])?, (0x32, 5) => break i32::from_le_bytes(m[1..].try_into()?), _ => () } }; end.store(true, SeqCst); drop(raw); Ok(code)
 }
-fn cp(dir: &Path, a: &str, b: &str) -> Result<i32, E> { let far = |s: &str| s.split_once(':').filter(|x| !x.0.contains(['/', '\\'])).map(|x| (x.0.to_owned(), x.1.to_owned())); let leaf = |s: &str| s.rsplit(['/', '\\']).next().filter(|x| !x.is_empty()).map(|x| x.to_owned()).ok_or("ファイルの名前がありません"); match (far(a), far(b)) {
+/// Windows の「C:\…」は、相手の名前ではなく手元の場所
+fn drive(a: &str, b: &str) -> bool { cfg!(windows) && a.len() == 1 && a.as_bytes()[0].is_ascii_alphabetic() && b.starts_with(['/', '\\']) }
+fn cp(dir: &Path, a: &str, b: &str) -> Result<i32, E> { let far = |s: &str| s.split_once(':').filter(|x| !x.0.contains(['/', '\\']) && !drive(x.0, x.1)).map(|x| (x.0.to_owned(), x.1.to_owned())); let leaf = |s: &str| s.rsplit(['/', '\\']).next().filter(|x| !x.is_empty()).map(|x| x.to_owned()).ok_or("ファイルの名前がありません"); match (far(a), far(b)) {
     (None, Some((h, p))) => { let f = fs::File::open(a)?; let m = f.metadata()?; if !m.is_file() { return Err("ファイルではありません".into()) } #[cfg(unix)] let mode = { use std::os::unix::fs::PermissionsExt; m.permissions().mode() & 0o777 }; #[cfg(windows)] let mode = 0o644; call(dir, &h, &wire::put(m.len(), mode, &p, &leaf(a)?), false, Some(Box::new(f)), &mut std::io::sink()) }
     (Some((h, p)), None) => { let mut to = PathBuf::from(b); if to.is_dir() { to.push(leaf(&p)?) } let mut t = to.clone().into_os_string(); t.push(format!(".{}", std::process::id())); let t = PathBuf::from(t); let mut f = fs::File::create_new(&t)?; let r = call(dir, &h, &msg(0x25, p.as_bytes()), false, None, &mut f); if matches!(r, Ok(0)) { f.sync_all()?; fs::rename(&t, &to)? } else { let _ = fs::remove_file(&t); } r } _ => Err("元と先の片方だけを「名前:場所」にしてください".into()) } }
+
+/// 相手の鍵を覚える（入れ物は to、この機械の鍵は dir の物）
+fn note(dir: &Path, to: &Path, name: &str, at: &str, key: &str) -> Result<(), E> { if name.contains([':', '/', '\t', '\n']) || name.starts_with('-') || name.is_empty() { return Err("その名前は使えません".into()) } if at.contains(['\t', '\n', ' ']) || !at.contains(':') { return Err("番地は 192.168.1.10:7411 の形で書いてください".into()) } let p = identity(dir)?.with(&unline(key)?).ok_or("その鍵は使えません")?; fs::create_dir_all(to)?; keep(to, name, at, p) }
+#[cfg(windows)] fn forget(to: &Path, name: &str) -> Result<(), E> { let _l = lock(to)?; let h = hosts(to)?; save(&to.join("hosts.txt"), h.iter().filter(|x| x.0 != name).map(|(n, a, p)| format!("{n}\t{a}\t{}\t{}\n", hex(&p.fp), hex(&p.psk))).collect::<String>().as_bytes())?; Ok(()) }
 
 fn main() -> ExitCode { match go() { Ok(c) => ExitCode::from(c.clamp(0, 255) as u8), Err(e) => { eprintln!("tsh: {e}"); ExitCode::from(255) } } }
 fn go() -> Result<i32, E> {
@@ -87,7 +94,9 @@ fn go() -> Result<i32, E> {
         [h] if !h.starts_with('-') => { let t = pty::tty(); call(&dir, h, &open(t, ""), t, Some(Box::new(std::io::stdin())), &mut std::io::stdout()) }
         [h, "-t", "--", ref c @ ..] if !h.starts_with('-') && !c.is_empty() => call(&dir, h, &open(true, &c.join(" ")), true, Some(Box::new(std::io::stdin())), &mut std::io::stdout()),
         [h, "--", ref c @ ..] if !h.starts_with('-') && !c.is_empty() => call(&dir, h, &open(false, &c.join(" ")), false, Some(Box::new(std::io::stdin())), &mut std::io::stdout()),
-        _ => { eprintln!("使い方:\n  tsh 名前              入る（名前は、あだ名か、登録した番地）\n  tsh 名前 -- 命令      命令を 1 つ動かす（画面を使う物は 名前 -t -- 命令）\n  tsh cp 元 名前:先     写す（逆も）\n  tsh --add 名前 番地:番号 相手の鍵   行き先を登録（鍵のかわりに登録のコードでもよい）\n  tsh --key　--serve-key     渡してよい鍵を出す（つなぐ側・動かす側）\n  tsh --allow 名前 鍵         この鍵の相手を入れる\n  tsh --list　--remove 名前か番号　--renew　--pair 名前　--serve 番地:番号（起こした人の権限で動く。--limited を付けると管理者の権限を捨てる）"); Ok(2) } }
+        #[cfg(windows)] [] | ["--gui"] if gui::seat() => gui::run(&dir, None), #[cfg(windows)] ["--view", n] if gui::seat() => gui::run(&dir, Some(n)),
+        ["--screen", n, at, ref k @ ..] if !k.is_empty() => { note(&dir, &dir.join("screen"), n, at, &k.join(" "))?; println!("画面の相手に「{n}」を足しました"); Ok(0) }
+        _ => { eprintln!("使い方:\n  tsh                   窓を出す（Windows。画面の無い所ではこの説明）\n  tsh 名前              入る（名前は、あだ名か、登録した番地）\n  tsh 名前 -- 命令      命令を 1 つ動かす（画面を使う物は 名前 -t -- 命令）\n  tsh cp 元 名前:先     写す（逆も）\n  tsh --add 名前 番地:番号 相手の鍵   行き先を登録（鍵のかわりに登録のコードでもよい）\n  tsh --key　--serve-key     渡してよい鍵を出す（つなぐ側・動かす側）\n  tsh --allow 名前 鍵         この鍵の相手を入れる\n  tsh --screen 名前 番地:7411 相手の鍵   画面を見る相手を登録　　tsh --view 名前   その画面を開く\n  tsh --list　--remove 名前か番号　--renew　--pair 名前　--serve 番地:番号（起こした人の権限で動く。--limited を付けると管理者の権限を捨てる）"); Ok(2) } }
 }
 
 #[cfg(test)] mod tests { use super::*; #[test] fn names() { let p = |n: u8| Peer { fp: [n; 32], psk: [n; 32] }; let h = || vec![("win".to_string(), "192.0.2.2:7412".to_string(), p(1)), ("a".into(), "Box.example:7412".into(), p(2)), ("b".into(), "box.example:7413".into(), p(3)), ("six".into(), "[fe80::1]:7412".into(), p(4)), ("192.0.2.9".into(), "10.0.0.1:1".into(), p(5)), ("win2".into(), "192.0.2.2:7412".into(), p(1))]; let f = |n: &str| find(h(), n).ok().map(|x| x.2.fp[0]);

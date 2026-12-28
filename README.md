@@ -24,20 +24,20 @@ Teleport の `tsh`、Tiny SHell とは関係ありません。
 | Linux（x86_64、glibc 2.28 以降） | ○ | X11 か XWayland のある机 | GNOME の Wayland だけ |
 | Windows 10 1809 以降・11（x86_64） | ○ | ○ | ○ |
 
-確かめた機械は、Ubuntu 24.04（Intel の GPU）と Windows 11（AMD の GPU）です。命令とファイルは、ほかに Ubuntu 20.04・Debian 11/12・Fedora・Arch Linux・openSUSE・AlmaLinux 8 の箱の中でも確かめました。NVIDIA の GPU、AMD の GPU の Linux、Windows 10 は、まだ確かめていません。
+確かめた機械は、Ubuntu 24.04（Intel の GPU）と Windows 11（AMD の GPU）です。命令とファイルは、ほかに Ubuntu 20.04・Debian 11/12・Fedora・Arch Linux・openSUSE・AlmaLinux 8 の箱の中でも確かめました。画面が何枚かある机は、仮想の画面 3 枚で確かめました（Ubuntu 22.04/24.04・Debian 13・Fedora・Arch Linux、Windows Server 2022/2025）。NVIDIA の GPU は、Linux の Tesla T4 で動画の圧縮まで確かめました。AMD の GPU の Linux、NVIDIA の GPU の Windows、Windows 10、本物のモニターを 2 枚以上つないだ機械は、まだ確かめていません。
 
 ## 入れ方
 [Releases](https://github.com/monyuonyu/tsunagu-shell/releases) から取り、`SHA256SUMS` と照らし合わせます。Alpine のような musl の Linux では動きません。
 
 ```
 sha256sum -c SHA256SUMS --ignore-missing
-install -m 755 tsh-v0.5.0-linux-x86_64 ~/.local/bin/tsh
+install -m 755 tsh-v0.6.0-linux-x86_64 ~/.local/bin/tsh
 ```
 
 配布物は、このリポジトリの GitHub Actions がソースから組み立てた物です。どのコミットから作られたかは、次で確かめられます。
 
 ```
-gh attestation verify tsh-v0.5.0-linux-x86_64 -R monyuonyu/tsunagu-shell
+gh attestation verify tsh-v0.6.0-linux-x86_64 -R monyuonyu/tsunagu-shell
 ```
 
 このリポジトリは 2026-12-28 に `tsunagu-tsh` から `tsunagu-shell` へ名前を変えました（tsh は tsunagu shell の略です）。v0.4.0 までの配布物は前の名前のときに作った物なので、`-R monyuonyu/tsunagu-tsh` で確かめます。
@@ -91,8 +91,8 @@ v0.4.0 までに登録した端末がある機械は、前の形（命令だけ�
 
 ## 画面についての注意（試作）
 - **画面を許した相手は、その画面の前にいる人と同じことができます。** 「画面だけ」は、命令の口を使えないという意味で、できることが少ないという意味ではありません
-- 映すのは主の画面 1 枚だけです
-- 絵は、動きが多いときは H.264 か H.265、ふだんは変わった所だけの JPEG で送ります。動画は画像処理の回路が使えるときだけで、使えない機械では JPEG だけで動きます。Linux の AMD の GPU では Mesa 24.3 以降が要るはずです
+- 相手の画面が 2 枚以上あるときは、はじめは主の画面が映ります。上の端の帯の「画面 1・2・3」「全部」か、Ctrl＋Alt＋数字（0 で全部）で切り替えます。携帯では、下に出る列で選びます。見ている間に抜き差ししても切れません（見せる側も見る側も v0.6.0 以降）
+- 絵は、動きが多いときは H.264 か H.265、ふだんは変わった所だけの JPEG で送ります。動画は画像処理の回路が使えるときだけで、使えない機械では JPEG だけで動きます。Linux では、Intel・AMD は libva、NVIDIA はドライバー（470 以降）に付いてくる NVENC を使います。AMD の GPU では Mesa 24.3 以降が要るはずです。NVIDIA の Linux で見る側になるときは、JPEG で受け取ります
 - Ctrl＋Alt＋Enter で全画面（窓に戻るのも同じ）、Ctrl＋Alt＋M で音を出す・止める
 - Linux の一覧の窓には、日本語の字（IPA フォントか、可変でない Noto Sans CJK）が要ります。無くても `tsh --view 名前` は使えます
 - キーは、日本語の鍵盤では「どのキーか」、ほかの鍵盤では記号を「字」で送ります。Ctrl と記号の組み合わせは、相手の鍵盤の並びによって違うキーになることがあります

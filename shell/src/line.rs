@@ -9,7 +9,8 @@ pub enum Tell { Size(usize, usize, String), /// ずらし（左・元の上・�
     #[allow(dead_code)] Image(Vec<u8>), /// 音（左右の順の 16 ビット、48000 回）
     #[allow(dead_code)] Sound(Vec<i16>), /// 相手はコピーしたが、手元へ写せなかった（次の Ctrl＋V で、古い手元の中身を貼らないため）
     Lost(String), /// 相手の矢印の形が変わった（CAN_CURSOR を伝えたときだけ来る）
-    #[allow(dead_code)] Arrow(Arrow), /// 動画の 1 枚（H.265 か・前に頼らない絵か・中身）。開けたかを返す: 0 描いた・1 頼らない絵がほしい・2 開けない
+    #[allow(dead_code)] Arrow(Arrow), /// 相手の画面の一覧と、いま見ている番号（ALL なら全部）。2 枚以上のときと、変わったときだけ来る
+    Panes(u8, Vec<Pane>), /// 動画の 1 枚（H.265 か・前に頼らない絵か・中身）。開けたかを返す: 0 描いた・1 頼らない絵がほしい・2 開けない
     #[allow(dead_code)] Film(bool, bool, Vec<u8>, Sender<u8>) }
 pub enum Job { Reply(Vec<u8>), /// 相手のコピーを待つ。待つ用意ができたら合図
     Copy(Sender<()>), /// 文字を入れて、相手で Ctrl＋V
@@ -26,8 +27,14 @@ impl Line {
     pub fn paste(&self) { let held = self.held.lock().is_ok_and(|h| h.contains(&(0x14, 17))); if !held { self.key(17, true) } self.key(86, true); self.key(86, false); if !held { self.key(17, false) } }
     /// できることを足す・外す
     pub fn can(&self, bit: u8, on: bool) { use std::sync::atomic::Ordering::SeqCst; let v = if on { self.can.fetch_or(bit, SeqCst) | bit } else { self.can.fetch_and(!bit, SeqCst) & !bit }; self.send(&[0x1e, v]); }
+    /// 見る画面を選ぶ（ALL なら全部を並べて）
+    pub fn pick(&self, k: u8) { self.send(&[0x22, k]); }
     pub fn close(&self) { if let Ok(g) = self.tx.lock() { let _ = g.0.shutdown(Shutdown::Both); } }
 }
+/// Ctrl＋Alt と一緒に打つ数字のキーが、どの画面を指すか（1〜9 が画面、0 が全部）。n は画面の数
+pub fn which(k: u16, n: usize) -> Option<u8> { match k { _ if n < 2 => None, 0x30 => Some(ALL), 0x31..=0x39 if (k - 0x31) < n as u16 => Some((k - 0x31) as u8), _ => None } }
+/// 題名に足す、いま見ている画面
+pub fn seeing(k: u8, n: usize) -> String { if n < 2 { String::new() } else if k == ALL { format!("［全部の画面（{n} 枚）・Ctrl＋Alt＋数字で切り替え］") } else { format!("［画面 {}／{n}・Ctrl＋Alt＋数字で切り替え］", k as usize + 1) } }
 /// can は、この窓にできること（CAN_…）。0 なら伝えない
 pub fn start(s: TcpStream, se: Session, can: u8, tell: impl Fn(Tell) + Send + Clone + 'static) -> Option<Line> {
     let Session { tx, mut rx, .. } = se; let mut r = s.try_clone().ok()?; r.set_read_timeout(Some(Duration::from_secs(30))).ok()?; s.set_write_timeout(Some(Duration::from_secs(20))).ok()?; let (job, jobs) = channel(); let l = Line { tx: Arc::new(Mutex::new((s, tx, [0x10, 0, 0, 0, 0]))), job: job.clone(), held: Default::default(), can: Arc::new(can.into()) };
@@ -36,6 +43,7 @@ pub fn start(s: TcpStream, se: Session, can: u8, tell: impl Fn(Tell) + Send + Cl
     std::thread::spawn(move || { let l3 = l4; let u = |d: &[u8], i: usize| u16::from_le_bytes([d[i], d[i + 1]]); let mut why = "切れました"; let (mut bad, mut fine, mut asked) = (0, 0, None::<Instant>); while let Some(m) = read(&mut r, &mut rx, MAX) { match m.first() {
         Some(1) if m.len() >= 5 && u(&m, 1) > 0 && u(&m, 3) > 0 => { if can != 0 { l3.can(0, true); } tell(Tell::Size(u(&m, 1) as usize, u(&m, 3) as usize, String::from_utf8_lossy(&m[5..]).into_owned())) }
         Some(9) if m.len() > 9 && (1..=256).contains(&u(&m, 5)) && (1..=256).contains(&u(&m, 7)) && m.len() - 9 == u(&m, 5) as usize * u(&m, 7) as usize * 4 => tell(Tell::Arrow(Arrow { hx: u(&m, 1), hy: u(&m, 3), w: u(&m, 5), h: u(&m, 7), px: m[9..].to_vec() })),
+        Some(14) => if let Some((k, v)) = unpanes(&m) { tell(Tell::Panes(k, v)) }
         Some(13) => if let Some(v) = wave::open(&m[1..]) { tell(Tell::Sound(v)) }
         Some(10) if m.len() >= 6 && m.len() >= 6 + m[5] as usize * 10 => { l3.send(&[&[0x20][..], &m[1..5]].concat()); let i = 6 + m[5] as usize * 10; let v: Vec<[u16; 5]> = m[6..i].chunks_exact(10).map(|c| [0, 2, 4, 6, 8].map(|k| u(c, k))).collect(); if !v.is_empty() { tell(Tell::Shift(v)) } let n = u32::from_le_bytes(m[1..5].try_into().unwrap()); tell(Tell::Tiles(n, tiles(&m[i..]))); if can != 0 { l3.ack(n) } }
         Some(2) if m.len() >= 5 => { let n = u32::from_le_bytes(m[1..5].try_into().unwrap()); if can & CAN_GOT != 0 { l3.send(&[&[0x20][..], &m[1..5]].concat()); } tell(Tell::Tiles(n, tiles(&m[5..]))); if can != 0 { l3.ack(n) } }

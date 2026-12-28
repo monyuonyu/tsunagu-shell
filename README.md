@@ -25,7 +25,7 @@ Teleport の `tsh`、Tiny SHell とは関係ありません。
 ポートフォワードは `-L` と `-D` だけです（`-R` はありません）。
 
 ## 入れ方
-[Releases](https://github.com/monyuonyu/tsunagu-tsh/releases) から取り、`SHA256SUMS` と照らし合わせます。Linux 版は静的リンクなので、そのまま動きます。
+[Releases](https://github.com/monyuonyu/tsunagu-shell/releases) から取り、`SHA256SUMS` と照らし合わせます。Linux 版は静的リンクなので、そのまま動きます。
 
 ```
 sha256sum -c SHA256SUMS --ignore-missing
@@ -37,6 +37,8 @@ install -m 755 tsh-v0.4.0-linux-x86_64 ~/.local/bin/tsh
 ```
 gh attestation verify tsh-v0.4.0-linux-x86_64 -R monyuonyu/tsunagu-tsh
 ```
+
+このリポジトリは 2026-12-28 に `tsunagu-tsh` から `tsunagu-shell` へ名前を変えました（tsh は tsunagu shell の略です）。v0.4.0 までは前の名前のときに作った物なので、上のとおり前の名前で確かめます。
 
 Windows 版は署名が無いので、SmartScreen の警告が出たり、止められたりすることがあります。遠隔操作のソフトなので、ウイルス対策ソフトが疑わしいと判定することもあります。
 

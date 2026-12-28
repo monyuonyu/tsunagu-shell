@@ -5,6 +5,6 @@ fn main() { println!("cargo:rerun-if-changed=tsh.manifest"); println!("cargo:rer
 fn about() -> String {
     let v = std::env::var("CARGO_PKG_VERSION").unwrap(); let n = v.replace('.', ",");
     let mut s = format!("1 VERSIONINFO\nFILEVERSION {n},0\nPRODUCTVERSION {n},0\nFILEOS 0x40004\nFILETYPE 1\nBEGIN\nBLOCK \"StringFileInfo\"\nBEGIN\nBLOCK \"041104B0\"\nBEGIN\n");
-    for (k, t) in [("CompanyName", "monyuonyu"), ("FileDescription", "tsh - 自分の機械どうしの遠隔操作（命令・ファイル・画面）"), ("FileVersion", &v), ("InternalName", "tsh"), ("LegalCopyright", "Copyright (c) 2026 monyuonyu. BSD 3-Clause License"), ("OriginalFilename", "tsh.exe"), ("ProductName", "tsunagu-tsh"), ("ProductVersion", &v), ("Comments", "https://github.com/monyuonyu/tsunagu-tsh")] { s += &format!("VALUE \"{k}\", \"{t}\\0\"\n"); }
+    for (k, t) in [("CompanyName", "monyuonyu"), ("FileDescription", "tsh - 自分の機械どうしの遠隔操作（命令・ファイル・画面）"), ("FileVersion", &v), ("InternalName", "tsh"), ("LegalCopyright", "Copyright (c) 2026 monyuonyu. BSD 3-Clause License"), ("OriginalFilename", "tsh.exe"), ("ProductName", "tsunagu-shell"), ("ProductVersion", &v), ("Comments", "https://github.com/monyuonyu/tsunagu-shell")] { s += &format!("VALUE \"{k}\", \"{t}\\0\"\n"); }
     s + "END\nEND\nBLOCK \"VarFileInfo\"\nBEGIN\nVALUE \"Translation\", 0x411, 1200\nEND\nEND\n"
 }

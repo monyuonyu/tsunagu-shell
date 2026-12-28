@@ -63,6 +63,16 @@ try:
     s=conn(D,b'GET / HTTP/1.1\r\n\r\n');ok('SOCKS5 でない物は閉じる',gone(s));s.close()
     for i in range(300): s=conn(L,b'E');s.close()
     time.sleep(1);s=conn(L,b'E');s.sendall(b'ok');ok('300 回つないで切っても、まだ使える',all_(s,2)==b'ok');s.close()
+    RP=free();bk=subprocess.Popen([B,'me','-R',f'{RP}:localhost:{TP}'],env=C,stderr=open(T/'err2','wb'));time.sleep(1.2);s=conn(RP,b'D');ok('-R: 相手側の口から、手元の先へ 30MB',hashlib.sha256(all_(s)).digest()==H);s.close();s=conn(RP,b'U');s.sendall(BIG);ok('-R: 逆の向きも 30MB',all_(s,32)==H);s.close()
+    R2=[]
+    def two(i):
+        d=os.urandom(100000+i);s=conn(RP,b'E');threading.Thread(target=s.sendall,args=(d,),daemon=True).start();R2.append(all_(s,len(d))==d);s.close()
+    ts=[threading.Thread(target=two,args=(i,)) for i in range(30)];[t.start() for t in ts];[t.join(60) for t in ts];ok('-R: 同時に 30 本、混ざらない',len(R2)==30 and all(R2),len(R2))
+    q=run('me','-R',f'{RP}:localhost:1');ok('-R: ふさがっている番号は、訳を言って終わる',q.returncode==255 and '待てません' in q.stderr.decode('utf8','replace'),q);q=run('me','-R','0.0.0.0:5:h:1');ok('-R: 外に向けた口は断る',q.returncode==255 and '127.0.0.1' in q.stderr.decode('utf8','replace'),q)
+    bk.kill();bk.wait();time.sleep(1.5)
+    try:conn(RP).close();u=False
+    except OSError:u=True
+    ok('-R: 線が切れたら、相手側の口も閉じる',u)
     r=run('me','-L',f'{L}:localhost:1');ok('ふさがっている番号は断る',r.returncode==255 and '待てません' in r.stderr.decode('utf8','replace'),r.stderr);r=run('me','-L','abc');ok('変な書き方は断る',r.returncode==255)
     keep=conn(L,b'E');keep.sendall(b'x');all_(keep,1);r=run('me','--','echo hi');ok('受け渡し中も、命令は動く',r.stdout.strip()==b'hi',r)
     log=(T/'s'/'serve'/'log.txt').read_text('utf8');ok('待つ側に、つないだ先の記録が残る',f'localhost:{TP}' in log)

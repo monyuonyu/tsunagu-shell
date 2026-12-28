@@ -15,6 +15,18 @@ try:
     r=run('me','--','echo no');ok('許していない相手は断る',r.returncode!=0 and not r.stdout,r.stdout)
     r=run('--allow','test',k,env=S);ok('鍵を許す',r.returncode==0,r.stderr.decode())
     r=run('me','--','"日本語 \'引用\'"; exit 7');ok('日本語と終わりの番号',r.stdout.decode('utf8','replace').strip()=="日本語 '引用'" and r.returncode==7,(r.returncode,r.stdout,r.stderr))
+    r=run('me','-t','--',"Write-Host ('幅'+[Console]::WindowWidth); Write-Host -ForegroundColor Red '赤い字'; exit 9");o=r.stdout.decode('utf8','replace');ok('端末: 幅・日本語・色・終わりの番号',r.returncode==9 and '幅80' in o and '赤い字' in o and '\x1b[' in o,(r.returncode,o[-300:],r.stderr))
+    p=subprocess.Popen([B,'me','-t','--','while($true){$l=Read-Host;if($l -eq "owari"){exit 4};Write-Host ("<"+$l+">")}'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,env=C);buf=[b''];import threading;threading.Thread(target=lambda:[buf.__setitem__(0,buf[0]+d) for d in iter(lambda:p.stdout.read(1),b'')],daemon=True).start();time.sleep(4);p.stdin.write('あいう\r'.encode());p.stdin.flush();t=time.time()
+    while time.time()-t<15 and '<あいう>'.encode() not in buf[0]: time.sleep(.1)
+    ok('端末: 打った物が届く','<あいう>'.encode() in buf[0],buf[0][-300:]);p.stdin.write(b'owari\r');p.stdin.flush()
+    try: c=p.wait(20)
+    except subprocess.TimeoutExpired: c='終わらない';p.kill()
+    ok('端末: 終われば閉じる',c==4,(c,buf[0][-200:]))
+    code=lambda c,**k:run('me',*(['--',c] if c else []),**k).returncode
+    L=[('負の番号は失敗','cmd /c exit -1',255),('7 は 7','cmd /c exit 7',7),('落ちた番号は失敗','cmd /c exit -1073741819',255),('最後だけ失敗','cmd /c exit 0; Get-Item C:\\nai-xyz -ErrorAction SilentlyContinue',1),('成功','cmd /c exit 0; "x"',0),('誤りの出力をまとめても成功は成功','cmd /c "echo e 1>&2" 2>&1',0),('ふつうの命令の失敗','Get-Item C:\\nai-xyz',1)]
+    for n,c,want in L:
+        g=code(c);ok('終わりの番号: '+n,g==want,(g,want))
+    r=run('me',inp='"あ"\nif(1){\n "い"\n}\ncmd /c exit 5\n'.encode());ok('命令を流し込むと動き、番号も戻る',r.stdout.decode('utf8','replace').split()==['あ','い'] and r.returncode==5,(r.returncode,r.stdout,r.stderr));ok('流し込み: 何もなければ成功',code('')==0)
     f=T/'大きな物.bin';f.write_bytes(os.urandom(20<<20));h=lambda p:hashlib.sha256(p.read_bytes()).digest()
     r=run('cp',f,'me:back.bin');ok('20MB を送る',r.returncode==0 and h(T/'back.bin')==h(f),r.stderr.decode('utf8','replace'))
     n=0

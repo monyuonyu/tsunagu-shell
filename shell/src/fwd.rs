@@ -1,7 +1,7 @@
-//! ポートの受け渡し（-L と -D）。1 本の暗号の線に、いくつもの TCP を束ねる
-//! 種類 1 ‖ 札 u32 ‖ 中身。0x40 つないで（行き先「名前:番号」） 0x41 つながった 0x42 だめだった（訳） 0x43 中身 0x44 もう送らない 0x45 切る 0x46 受け取った量（u32）
-//! 札は頼む側が決める。つないでもらえるのは頼む側だけ（動かす側から手元へは、つなぎに来られない）
-use std::{collections::HashMap, io::{Read, Write}, net::{Shutdown, TcpListener, TcpStream, ToSocketAddrs}, sync::{mpsc, atomic::{AtomicU32, AtomicUsize, Ordering::*}, Arc, Condvar, Mutex}, time::Duration};
+//! ポートの受け渡し（-L・-D・-R）。1 本の暗号の線に、いくつもの TCP を束ねる
+//! 種類 1 ‖ 札 u32 ‖ 中身。0x40 つないで（行き先「名前:番号」） 0x41 つながった 0x42 だめだった（訳） 0x43 中身 0x44 もう送らない 0x45 切る 0x46 受け取った量（u32） 0x47 そちらの 127.0.0.1 のこの番号で待って（u16。返事は 0x41 か 0x42）
+//! 札は、つないでと言う側が決める（動かす側の札は、いちばん上のビットが 1）。動かす側から手元へつなぎに来られるのは、-R で頼んだ番号の分だけで、行き先は手元が決めた所に限る
+use std::{collections::HashMap, io::{Read, Write}, net::{Shutdown, TcpListener, TcpStream, ToSocketAddrs}, sync::{mpsc, atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::*}, Arc, Condvar, Mutex}, time::Duration};
 /// 1 本ごとに、相手の返事を待たずに送れる量と、同時の本数
 const WIN: usize = 1 << 20; const MAX_CH: usize = 200;
 pub type Put = Arc<dyn Fn(&[u8]) -> bool + Send + Sync>; type Bits = Option<Vec<u8>>;
@@ -15,12 +15,14 @@ impl Room {
 }
 /// 1 本の TCP。debt は、届いたがまだ書き終えていない量
 struct Ch { q: mpsc::Sender<Bits>, rx: Option<mpsc::Receiver<Bits>>, room: Arc<Room>, debt: Arc<AtomicUsize>, sock: Option<TcpStream>, ready: Option<mpsc::Sender<Result<(), String>>> }
-#[derive(Clone)] pub struct Mux { put: Put, ch: Arc<Mutex<HashMap<u32, Ch>>>, next: Arc<AtomicU32>, serve: bool }
+#[derive(Clone)] pub struct Mux { put: Put, ch: Arc<Mutex<HashMap<u32, Ch>>>, next: Arc<AtomicU32>, serve: bool, /// -R で頼んだ番号と、手元の行き先
+    back: Arc<Mutex<HashMap<String, String>>>, waits: Arc<AtomicUsize>, gone: Arc<AtomicBool> }
+const FAR: u32 = 1 << 31;
 fn m(k: u8, id: u32, d: &[u8]) -> Vec<u8> { [&[k][..], &id.to_le_bytes(), d].concat() }
 
 impl Mux {
     /// serve＝相手に頼まれて、つなぎに行く側
-    pub fn new(put: Put, serve: bool) -> Mux { Mux { put, ch: Default::default(), next: Arc::new(AtomicU32::new(1)), serve } }
+    pub fn new(put: Put, serve: bool) -> Mux { Mux { put, ch: Default::default(), next: Arc::new(AtomicU32::new(if serve { FAR + 1 } else { 1 })), serve, back: Default::default(), waits: Default::default(), gone: Default::default() } }
     fn add(&self, id: u32, ready: Option<mpsc::Sender<Result<(), String>>>) -> bool {
         let Ok(mut c) = self.ch.lock() else { return false }; if c.len() >= MAX_CH || c.contains_key(&id) { return false }
         let (q, rx) = mpsc::channel(); c.insert(id, Ch { q, rx: Some(rx), room: Arc::new(Room { n: Mutex::new((WIN, false)), c: Condvar::new() }), debt: Default::default(), sock: None, ready }); true
@@ -28,7 +30,7 @@ impl Mux {
     /// 途中でやめる。待っている係を全部起こす
     fn cut(&self, id: u32) { let c = self.ch.lock().ok().and_then(|mut c| c.remove(&id)); if let Some(c) = c { c.room.shut(); if let Some(s) = c.sock { let _ = s.shutdown(Shutdown::Both); } if let Some(r) = c.ready { let _ = r.send(Err("切れました".into())); } } }
     fn abort(&self, id: u32) { (self.put)(&m(0x45, id, &[])); self.cut(id) }
-    pub fn close(&self) { let v: Vec<u32> = self.ch.lock().map(|c| c.keys().copied().collect()).unwrap_or_default(); for i in v { self.cut(i) } }
+    pub fn close(&self) { self.gone.store(true, SeqCst); let v: Vec<u32> = self.ch.lock().map(|c| c.keys().copied().collect()).unwrap_or_default(); for i in v { self.cut(i) } }
 
     /// つながったあとの、2 つの向きの流し込み。両方が終わるまで戻らない
     fn pump(&self, id: u32, s: TcpStream) {
@@ -46,11 +48,17 @@ impl Mux {
         if !(self.put)(&m(0x40, id, to.as_bytes())) { self.cut(id); return Err("切れました".into()) }
         match r.recv_timeout(Duration::from_secs(25)) { Ok(Ok(())) => Ok(id), Ok(Err(e)) => { self.cut(id); Err(e) } _ => { self.abort(id); Err("返事がありません".into()) } }
     }
+    /// 相手の 127.0.0.1:port で待ってもらい、来た物を手元の to へつなぐ
+    pub fn back(&self, port: u16, to: &str) -> Result<(), String> { if let Ok(mut b) = self.back.lock() { b.insert(port.to_string(), to.into()); } let id = self.next.fetch_add(1, SeqCst); let (t, r) = mpsc::channel(); if !self.add(id, Some(t)) { return Err("同時の数が多すぎます".into()) } let y = (self.put)(&m(0x47, id, &port.to_le_bytes())); let r = if y { r.recv_timeout(Duration::from_secs(10)) } else { Ok(Err("切れました".into())) }; self.cut(id); r.unwrap_or_else(|_| Err("返事がありません".into())) }
+    /// 頼まれた番号で待つ（自分の機械の中からだけ）。線が切れたらやめる
+    fn wait(&self, port: u16) -> Result<(), String> { if self.waits.fetch_add(1, SeqCst) >= 16 { self.waits.fetch_sub(1, SeqCst); return Err("待つ番号が多すぎます".into()) } let l = TcpListener::bind(("127.0.0.1", port)).and_then(|l| l.set_nonblocking(true).map(|_| l)).map_err(|e| { self.waits.fetch_sub(1, SeqCst); format!("相手の {port} 番で待てません（{e}）") })?; let me = self.clone();
+        std::thread::spawn(move || { while !me.gone.load(SeqCst) { match l.accept() { Ok((s, _)) => { let me = me.clone(); std::thread::spawn(move || if s.set_nonblocking(false).is_ok() { if let Ok(i) = me.dial(&port.to_string()) { me.pump(i, s) } }); } Err(_) => std::thread::sleep(Duration::from_millis(30)) } } me.waits.fetch_sub(1, SeqCst); }); Ok(()) }
     /// 相手から届いた 1 通。note は、つなぎに行く先の記録
     pub fn take(&self, d: &[u8], note: impl Fn(&str)) {
         if d.len() < 5 { return } let id = u32::from_le_bytes([d[1], d[2], d[3], d[4]]); let b = &d[5..]; let me = self.clone();
         match d[0] {
-            0x40 if self.serve => { let to = String::from_utf8_lossy(b).into_owned(); if to.len() > 300 || !self.add(id, None) { (self.put)(&m(0x42, id, "断りました".as_bytes())); return } note(&to); std::thread::spawn(move || match reach(&to) { Ok(s) => if (me.put)(&m(0x41, id, &[])) { me.pump(id, s) }, Err(e) => { (me.put)(&m(0x42, id, e.as_bytes())); me.cut(id) } }); }
+            0x47 if self.serve && b.len() == 2 && id < FAR => { let p = u16::from_le_bytes([b[0], b[1]]); note(&format!("待つ 127.0.0.1:{p}")); match self.wait(p) { Ok(()) => (self.put)(&m(0x41, id, &[])), Err(e) => (self.put)(&m(0x42, id, e.as_bytes())) }; }
+            0x40 if (id < FAR) == self.serve => { let to = String::from_utf8_lossy(b).into_owned(); let to = if self.serve { to } else { let Some(t) = self.back.lock().ok().and_then(|b| b.get(&to).cloned()) else { (self.put)(&m(0x42, id, "頼んでいません".as_bytes())); return }; t }; if to.len() > 300 || !self.add(id, None) { (self.put)(&m(0x42, id, "断りました".as_bytes())); return } note(&to); std::thread::spawn(move || match reach(&to) { Ok(s) => if (me.put)(&m(0x41, id, &[])) { me.pump(id, s) }, Err(e) => { (me.put)(&m(0x42, id, e.as_bytes())); me.cut(id) } }); }
             0x41 | 0x42 => if let Some(r) = self.ch.lock().ok().and_then(|mut c| c.get_mut(&id)?.ready.take()) { let _ = r.send(if d[0] == 0x41 { Ok(()) } else { Err(String::from_utf8_lossy(b).chars().filter(|c| !c.is_control()).take(300).collect()) }); },
             0x43 | 0x44 => { let bad = self.ch.lock().is_ok_and(|c| c.get(&id).is_some_and(|c| c.debt.fetch_add(b.len(), SeqCst) + b.len() > WIN || c.q.send((d[0] == 0x43).then(|| b.to_vec())).is_err())); if bad { self.abort(id) } }
             0x45 => self.cut(id),

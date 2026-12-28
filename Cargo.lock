@@ -7,6 +7,13 @@ name = "tsunagu-core"
 version = "0.1.0"
 
 [[package]]
+name = "tsunagu-host"
+version = "0.1.0"
+dependencies = [
+ "tsunagu-net",
+]
+
+[[package]]
 name = "tsunagu-net"
 version = "0.1.0"
 dependencies = [
@@ -15,7 +22,32 @@ dependencies = [
 
 [[package]]
 name = "tsunagu-shell"
-version = "0.4.0"
+version = "0.5.0"
+dependencies = [
+ "tsunagu-host",
+ "tsunagu-net",
+ "tsunagu-web",
+]
+
+[[package]]
+name = "tsunagu-tls"
+version = "0.1.0"
+dependencies = [
+ "tsunagu-core",
+ "tsunagu-net",
+]
+
+[[package]]
+name = "tsunagu-wasm"
+version = "0.1.0"
+dependencies = [
+ "tsunagu-core",
+]
+
+[[package]]
+name = "tsunagu-web"
+version = "0.1.0"
 dependencies = [
  "tsunagu-net",
+ "tsunagu-tls",
 ]

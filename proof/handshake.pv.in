@@ -32,7 +32,7 @@ let client(pS: dsapk, pSe: edpk) =
   let me = (dpk(skCd), epk(skCe), nameC, c1, c2) in let T3 = H(T2, me) in event cSent(T3); out(net, seal(kdf(T, ss, (HS, C2S)), me));
   in(net, k: bitstring); let (=OK, n0: bitstring) = open_(kdf(T3, ms, S2C), k) in event cDone(T3); out(net, seal(kdf(T3, ms, C2S), (n0, secC))).
 
-let server(pC: dsapk, pCe: edpk, psk: bitstring, mine: bool) =      (* mine: 相手が本人の端末のとき。もう 1 人は攻撃者が鍵を持つ登録者 *)
+let server(pC: dsapk, pCe: edpk, psk: bitstring, mine: bool) =      (* mine: 相手が本人の携帯のとき。もう 1 人は攻撃者が鍵を持つ登録者 *)
   in(net, m1: bitstring); let (nc: bitstring, box: bitstring) = m1 in let (=TSU1, ek: kempk, gx: grp) = open_(kdf(nc, psk, KNOCK), box) in event answer(m1, pC);
   new r: bitstring; new y: exp_; new ns: bitstring; let m2 = (kct(ek, r), ex(g, y), ns) in out(net, m2);
   let T = H(H(zero, m1), m2) in let ss = (kss(ek, r), ex(gx, y), psk) in let ms = k2b(kdf(T, ss, MS)) in

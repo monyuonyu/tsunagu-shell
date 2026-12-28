@@ -1,0 +1,7 @@
+[package]
+name = "tsunagu-tls"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+tsunagu-core = { path = "../core" }
+tsunagu-net = { path = "../net" }

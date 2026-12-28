@@ -2,7 +2,8 @@
 use crate::{core::proto::Rng, now, Id, Os, Peer}; use std::{fs, io::Write, path::Path, time::Duration};
 pub fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() } pub fn unhex(s: &str) -> Option<[u8; 32]> { if s.len() != 64 || !s.is_ascii() { return None } let mut o = [0; 32]; for i in 0..32 { o[i] = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()? } Some(o) }
 pub fn b64(d: &[u8]) -> String { const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"; let mut o = String::new(); for c in d.chunks(3) { let v = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32; for i in 0..=c.len() { o.push(A[(v >> (18 - 6 * i) & 63) as usize] as char) } } o }
-pub fn save(p: &Path, d: &[u8]) -> std::io::Result<()> { let t = p.with_extension("tmp"); { let mut o = fs::OpenOptions::new(); o.write(true).create(true).truncate(true); #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; o.mode(0o600); } let mut f = o.open(&t)?; f.write_all(d)?; f.sync_all()? } let mut n = 0; loop { match fs::rename(&t, p) { Err(_) if n < 20 => { n += 1; std::thread::sleep(Duration::from_millis(50)) } r => return r } } }
+pub fn save(p: &Path, d: &[u8]) -> std::io::Result<()> { let t = p.with_extension("tmp"); { let mut o = fs::OpenOptions::new(); o.write(true).create(true).truncate(true); #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; o.mode(0o600); } let mut f = o.open(&t)?; f.write_all(d)?; f.sync_all()? } let mut n = 0; loop { match fs::rename(&t, p) { #[cfg(unix)] Ok(()) => { if let Some(d) = p.parent() { let _ = fs::File::open(d).and_then(|d| d.sync_all()); } return Ok(()) }      // 入れ替えたこと自体も、電源が落ちても残るように
+        Err(_) if n < 20 => { n += 1; std::thread::sleep(Duration::from_millis(50)) } r => return r } } }
 /// 無ければ None。読めないだけのときは待って読み直し、それでもだめなら誤り（「無い」と間違えて作り直さない）
 pub fn slurp(p: &Path) -> std::io::Result<Option<Vec<u8>>> { let mut n = 0; loop { match fs::read(p) { Ok(v) => return Ok(Some(v)), Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None), Err(e) if n >= 20 => return Err(e), _ => { n += 1; std::thread::sleep(Duration::from_millis(50)) } } } }
 pub fn lock(dir: &Path) -> std::io::Result<fs::File> { let f = fs::OpenOptions::new().create(true).write(true).truncate(false).open(dir.join("lock"))?; f.lock()?; Ok(f) }
@@ -32,3 +33,18 @@ pub fn unline(s: &str) -> std::io::Result<[u8; 64]> { let e = |m: &str| std::io:
 pub fn host() -> String { std::env::var("COMPUTERNAME").ok().or_else(|| fs::read_to_string("/etc/hostname").ok()).unwrap_or_default().trim().to_owned() }
 /// この鍵の相手を入れる。同じ鍵の行は 1 つだけ
 pub fn allow(dir: &Path, name: &str, key: &str) -> std::io::Result<String> { let peer = identity(dir)?.with(&unline(key)?).ok_or_else(|| std::io::Error::other("その鍵は使えません"))?; let name: String = name.chars().filter(|c| !c.is_control()).take(30).collect(); let row = Row { name, peer, until: 0, allow: String::new() }; let l = row.label(); edit(dir, |b| { b.retain(|r| r.peer.fp != row.peer.fp); b.push(row) })?; Ok(l) }
+
+// ── 命令の許し。名簿（peers.txt）は 1 つで、入れた端末にできるのは画面だけ。命令も打てる端末は、名簿の隣の別のフォルダー（<名簿>-cmd/commands.txt、1 行に指紋 1 つ）に書く
+// 外と話す画面の受付は名簿を書けるが、こちらは書けない（install-win.sh の icacls）。受付が乗っ取られても、命令の許しは増えない。このファイルが無い機械は、前のまま（命令は serve/ の別の名簿）
+use std::path::PathBuf; pub fn rights(dir: &Path) -> PathBuf { let mut n = dir.file_name().unwrap_or_default().to_owned(); n.push("-cmd"); dir.with_file_name(n) }
+/// 命令も打てる端末の指紋。読めない・形が変なら誤り（許していないとみなす側に倒す）
+pub fn commands(dir: &Path) -> std::io::Result<Vec<[u8; 32]>> { let d = slurp(&rights(dir).join("commands.txt"))?.ok_or_else(|| std::io::Error::other("命令の許しのファイルが無い"))?; std::str::from_utf8(&d).ok().and_then(|t| t.lines().filter(|l| !l.trim().is_empty()).map(|l| unhex(l.trim())).collect()).ok_or_else(|| std::io::Error::other("commands.txt が壊れている")) }
+pub fn shared(dir: &Path) -> bool { rights(dir).join("commands.txt").exists() }
+/// f で書き替える。無ければ作る
+pub fn set_commands(dir: &Path, f: impl FnOnce(&mut Vec<[u8; 32]>)) -> std::io::Result<()> { let r = rights(dir); fs::create_dir_all(&r)?; let _l = lock(&r)?; let mut v = if shared(dir) { commands(dir)? } else { vec![] }; f(&mut v); v.sort(); v.dedup(); save(&r.join("commands.txt"), v.iter().map(|x| hex(x) + "\n").collect::<String>().as_bytes()) }
+/// 名前か番号で選んだ端末に、命令を許す・やめる。当たった数
+pub fn grant(dir: &Path, who: &str, on: bool) -> std::io::Result<usize> { let v: Vec<[u8; 32]> = load(dir)?.iter().filter(|r| !r.waiting() && (r.name == who || digits(&number(&r.peer.fp)) == digits(who))).map(|r| r.peer.fp).collect(); if !v.is_empty() { set_commands(dir, |c| if on { c.extend(&v) } else { c.retain(|x| !v.contains(x)) })? } Ok(v.len()) }
+#[cfg(test)] mod tests { use super::*;
+    #[test] fn commands_are_apart() { let t = std::env::temp_dir().join(format!("tsu-book-{}", std::process::id())); let d = t.join("host"); fs::create_dir_all(&d).unwrap(); let row = |n: &str, k: u8| Row { name: n.into(), peer: Peer { fp: [k; 32], psk: [k; 32] }, until: 0, allow: String::new() }; edit(&d, |r| { r.push(row("携帯", 1)); r.push(row("PC", 2)); r.push(Row { until: now() + 99, ..row("待ち", 0) }) }).unwrap();
+        assert!(!shared(&d) && commands(&d).is_err()); assert_eq!(grant(&d, "いない", true).unwrap(), 0); assert!(!shared(&d)); assert_eq!(grant(&d, "待ち", true).unwrap(), 0); assert_eq!(grant(&d, "PC", true).unwrap(), 1); assert_eq!(commands(&d).unwrap(), [[2; 32]]); assert_eq!(rights(&d), t.join("host-cmd")); assert_eq!(grant(&d, &number(&[1; 32]), true).unwrap(), 1); assert_eq!(grant(&d, "PC", false).unwrap(), 1); assert_eq!(commands(&d).unwrap(), [[1; 32]]);
+        fs::write(t.join("host-cmd/commands.txt"), "zz\n").unwrap(); assert!(commands(&d).is_err() && grant(&d, "PC", true).is_err()); fs::remove_dir_all(t).unwrap() } }

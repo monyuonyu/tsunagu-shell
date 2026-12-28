@@ -1,0 +1,7 @@
+[package]
+name = "tsunagu-web"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+tsunagu-net = { path = "../net" }
+tsunagu-tls = { path = "../tls" }

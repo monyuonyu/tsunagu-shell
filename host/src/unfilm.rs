@@ -1,7 +1,6 @@
 //! Windows: 届いた動画（H.264・H.265、1 枚ずつの Annex B）を、画像処理の回路で開く（Media Foundation）。色と大きさの変換も GPU で行い、できた絵（BGRX）だけを受け取る
-use std::{ffi::c_void, ptr::{null, null_mut}}; use crate::gpu::*;
+use std::{ffi::c_void, ptr::{null, null_mut}}; use crate::{gpu::*, late::*};
 const DEC: Guid = g(0xd6c02d4b, 0x6833, 0x45b4, 0x971a05a4b04bab91); const DXBUF: Guid = g(0xe7174cfa, 0x1c9e, 0x48b1, 0x8866626226bfc258); const AWARE: Guid = g(0x206b4fc8, 0xfcf9, 0x4c51, 0xafe39764369e33a0); const APER: Guid = g(0xd7388766, 0x18fe, 0x48c6, 0xa177ee894867c8c4);
-#[link(name = "mfplat")] extern "system" { fn MFStartup(v: u32, f: u32) -> Hr; fn MFCreateDXGIDeviceManager(t: *mut u32, m: *mut P) -> Hr; fn MFCreateMediaType(t: *mut P) -> Hr; fn MFCreateSample(s: *mut P) -> Hr; fn MFCreateMemoryBuffer(n: u32, b: *mut P) -> Hr; fn MFTEnumEx(c: Guid, f: u32, i: *const [Guid; 2], o: *const [Guid; 2], a: *mut *mut P, n: *mut u32) -> Hr; }
 #[link(name = "ole32")] extern "system" { fn CoInitializeEx(p: P, f: u32) -> Hr; fn CoTaskMemFree(p: P); }
 unsafe fn list(hevc: bool) -> Vec<C> { CoInitializeEx(null_mut(), 0); if MFStartup(0x20070, 1) < 0 { return vec![] } let i = [VIDEO, if hevc { HEVC } else { H264 }]; let (mut a, mut n) = (null_mut(), 0); if MFTEnumEx(DEC, 0x41, &i, null(), &mut a, &mut n) < 0 || a.is_null() { return vec![] } let l = (0..n as usize).map(|k| C(*a.add(k))).collect(); CoTaskMemFree(a.cast()); l }
 /// この機械で開けそうな種類（CAN_H264・CAN_HEVC）。本当に開けるかは、1 枚目で分かる

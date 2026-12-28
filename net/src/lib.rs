@@ -21,6 +21,15 @@ pub fn connect(s: &mut TcpStream, me: &Id, server: &Peer) -> Option<Session> { s
 pub fn read(s: &mut TcpStream, se: &mut Rx, max: usize) -> Option<Vec<u8>> { let h = take::<4>(s)?; let mut d = vec![0; Session::need(*h, max).ok()?]; s.read_exact(&mut d).ok()?; se.open(&mut d).ok()?; Some(d) }
 pub fn write(s: &mut TcpStream, se: &mut Tx, m: &[u8]) -> Option<()> { s.write_all(&se.seal(m).ok()?).ok() }
 
+/// 相手の言う名前を、この機械で使えるファイル名にする。長すぎる物は、終わりの種類（.pdf など）を残して縮める（Linux は 255 バイトまで。重なったときの「 (2)」の分も空けておく）
+pub fn safe(n: &str) -> String { let n = n.rsplit(['/', '\\']).next().unwrap_or(""); let s: String = n.chars().map(|c| if c.is_control() || "<>:\"|?*".contains(c) { '_' } else { c }).collect(); let s = s.trim_end_matches(['.', ' ']).trim_start_matches(' '); let (a, x) = match s.rfind('.') { Some(i) if i > 0 && s.len() - i <= 20 => s.split_at(i), _ => (s, "") }; let mut k = 0; for c in a.chars() { if k + c.len_utf8() + x.len() > 230 { break } k += c.len_utf8() } let s = format!("{}{x}", a[..k].trim_end_matches(' ')); let b = s.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    if s.is_empty() { "file".into() } else if matches!(&b[..], "CON" | "PRN" | "AUX" | "NUL") || b.len() == 4 && (b.starts_with("COM") || b.starts_with("LPT")) && b.ends_with(|c: char| c.is_ascii_digit()) { format!("_{s}") } else { s } }
+#[cfg(test)] mod names { #[test] fn long_ones() { let a = super::safe(&("あ".repeat(130) + ".pdf")); assert!(a.len() <= 234 && a.ends_with(".pdf") && a.starts_with("ああ"), "{a}"); assert_eq!(super::safe(&"い".repeat(300)).chars().count(), 76); assert_eq!([super::safe(".bashrc"), super::safe("a/con.txt"), super::safe("  .. ")], [".bashrc", "_con.txt", "file"]) } }
+/// 時計のずれで断ったときの、記録に残す言葉
+pub fn late(seen: &std::sync::Mutex<Seen>) -> Option<String> { let n = seen.lock().ok()?.skew.take()?; Some(format!("時計が {} 秒ずれている端末を断った（登録はある。どちらかの時計を合わせる）", n.unsigned_abs())) }
+/// 来た線を順に渡す。番号札が足りないなどで受けられないときは、少し休む（休まないと空回りする）
+pub fn callers(l: &std::net::TcpListener) -> impl Iterator<Item = TcpStream> + '_ { l.incoming().filter_map(|s| s.map_err(|_| std::thread::sleep(Duration::from_millis(50))).ok()) }
+
 /// 携帯 → 機械
 #[derive(Debug, PartialEq)] pub enum In { Ack(u32), Move(u16, u16), Button(u8, bool), Wheel(i16, i16), Key(u16, bool), Text(String), Quality(u8), /// 相手のクリップボードに入れる
     Clip(String), /// 相手のクリップボードをもらう（true なら、これから変わるのを少し待つ）
@@ -63,9 +72,10 @@ fn line(b: &[u8]) -> u64 { let mut h = 0x9e37_79b9_7f4a_7c15u64; for c in b.chun
 /// 粗さの段（画質の割合・縮める倍率）。0 が仕上げ
 const ROUGH: [(u32, usize); 5] = [(100, 1), (55, 1), (75, 2), (40, 2), (45, 4)];
 /// rough はマスごとの、いまの粗さ。cost は段ごとの、1 ドットあたりの大きさの見込み（バイト）
-pub struct Differ { w: usize, h: usize, old: Vec<u8>, rough: Vec<u8>, cost: [f32; 5], area: usize } pub const S: usize = 64;
+pub struct Differ { w: usize, h: usize, old: Vec<u8>, rough: Vec<u8>, cost: [f32; 5], area: usize } pub const S: usize = 64; /// 1 回に送る四角の合計の上限。見込みより大きくなったら、粗くして描き直す（1 通の上限 proto::MAX を超えると、線が切れる）
+const HUGE: usize = 4 << 20;
 impl Differ {
-    pub fn new(w: usize, h: usize) -> Self { Differ { w, h, old: Vec::new(), rough: vec![0; w.div_ceil(S) * h.div_ceil(S)], cost: [0.12, 0.07, 0.035, 0.022, 0.009], area: 0 } } pub fn reset(&mut self) { self.old.clear() }
+    pub fn new(w: usize, h: usize) -> Self { Differ { w, h, old: Vec::new(), rough: vec![0; w.div_ceil(S) * h.div_ceil(S)], cost: [0.12, 0.07, 0.035, 0.022, 0.009], area: 0 } }
     /// スクロールを見つけ、覚えている絵の方もずらす。縦に 64 ドット幅の帯ごとに、1 行ずつの指紋を前の絵と比べ、同じ中身（次の行との組で見る。同じ行が続く絵でも、変わり目で見分けられる）がいちばん多く集まるずれを選ぶ
     pub fn shift(&mut self, px: &[u8]) -> Vec<Shift> {
         let (w, h) = (self.w, self.h); if self.old.len() != px.len() || h < 2 * S { return vec![] } let cols: Vec<usize> = (0..w).step_by(S).collect(); let ch: Vec<usize> = cols.iter().copied().filter(|&x| { let n = S.min(w - x) * 4; (0..h).step_by(5).filter(|y| { let i = (y * w + x) * 4; px[i..i + n] != self.old[i..i + n] }).count() * 5 > h / 6 }).collect(); if ch.len() < 3 { return vec![] }      // 少ししか変わっていなければ、探すより送る方が早い
@@ -77,12 +87,12 @@ impl Differ {
         let (cw, was) = (w.div_ceil(S), self.rough.clone()); for s in &r { for cx in s.x as usize / S..(s.x + s.w) as usize / S + ((s.x + s.w) as usize % S != 0) as usize { for cy in s.to as usize / S..=(s.to + s.h - 1) as usize / S { let (a, b) = ((cy * S).max(s.to as usize) as i32 - d, ((cy + 1) * S).min((s.to + s.h) as usize) as i32 - 1 - d); for c in [a, b] { let i = &mut self.rough[cy * cw + cx]; *i = (*i).max(was[c as usize / S * cw + cx]) } } } }      // 粗い所をずらしたら、行き先も粗い
         for s in &r { let (x, n, from, to, k) = (s.x as usize, s.w as usize * 4, s.from as usize, s.to as usize, s.h as usize); let mut go = |i: usize| { let a = ((from + i) * w + x) * 4; self.old.copy_within(a..a + n, ((to + i) * w + x) * 4) }; if to > from { (0..k).rev().for_each(&mut go) } else { (0..k).for_each(&mut go) } } r }
     /// px は上から順の BGRX。返すのは変わった四角（横につながる分は 1 つに）
-    pub fn step(&mut self, px: &[u8], q: u8) -> Vec<Tile> { let r = self.find(px); self.draw(px, &r, q, 0) }
+    pub fn step(&mut self, px: &[u8], q: u8) -> Vec<Tile> { let r = self.find(px); let mut q = q; loop { let t = self.draw(px, &r, q, 0); if q <= 12 || t.iter().map(|t| t.jpg.len()).sum::<usize>() <= HUGE { return t } q = q / 2 + 6 } }
     /// 送ってよい量（バイト）に収まる粗さで送る。余りがあれば、前に粗く送った所を仕上げる。返す 2 つ目は、まだ粗い所が残っているか
     pub fn fit(&mut self, px: &[u8], q: u8, room: usize) -> (Vec<Tile>, bool) {
-        let r = self.find(px); let area: usize = r.iter().map(|r| r.2 * r.3).sum(); let cw = self.w.div_ceil(S); let lv = (0..5).find(|&l| area as f32 * self.cost[l] <= room as f32).unwrap_or(4); let mut t = self.draw(px, &r, q, lv); let mut used: usize = t.iter().map(|t| t.jpg.len()).sum();
+        let r = self.find(px); let area: usize = r.iter().map(|r| r.2 * r.3).sum(); let cw = self.w.div_ceil(S); let mut lv = (0..5).find(|&l| area as f32 * self.cost[l] <= room as f32).unwrap_or(4); let mut t = self.draw(px, &r, q, lv); let mut used: usize = t.iter().map(|t| t.jpg.len()).sum(); while used > HUGE && lv < 4 { lv += 1; t = self.draw(px, &r, q, lv); used = t.iter().map(|t| t.jpg.len()).sum() }
         let mut hot = vec![false; self.rough.len()]; for r in &r { for x in (r.0..r.0 + r.2).step_by(S) { let i = r.1 / S * cw + x / S; self.rough[i] = lv as u8; hot[i] = true } }
-        while used < room { let left = ((room - used).min(room / 4 + 1) as f32 / self.cost[0]) as usize; let mut v: Vec<(usize, usize, usize, usize)> = Vec::new(); let mut sum = 0; let mut worst: Vec<usize> = (0..hot.len()).filter(|&i| self.rough[i] > 0 && !hot[i]).collect(); if worst.is_empty() { break } worst.sort_by_key(|&i| (std::cmp::Reverse(self.rough[i]), i)); let mut pick = vec![]; for i in worst { let (x, y) = (i % cw * S, i / cw * S); let a = S.min(self.w - x) * S.min(self.h - y); if sum + a > left && !(pick.is_empty() && (t.is_empty() || used + (a as f32 * self.cost[0]) as usize <= room)) { break } sum += a; pick.push(i) } if pick.is_empty() { break } pick.sort();
+        while used < room.min(HUGE) { let left = ((room - used).min(room / 4 + 1) as f32 / self.cost[0]) as usize; let mut v: Vec<(usize, usize, usize, usize)> = Vec::new(); let mut sum = 0; let mut worst: Vec<usize> = (0..hot.len()).filter(|&i| self.rough[i] > 0 && !hot[i]).collect(); if worst.is_empty() { break } worst.sort_by_key(|&i| (std::cmp::Reverse(self.rough[i]), i)); let mut pick = vec![]; for i in worst { let (x, y) = (i % cw * S, i / cw * S); let a = S.min(self.w - x) * S.min(self.h - y); if sum + a > left && !(pick.is_empty() && (t.is_empty() || used + (a as f32 * self.cost[0]) as usize <= room)) { break } sum += a; pick.push(i) } if pick.is_empty() { break } pick.sort();
             for i in pick { self.rough[i] = 0; let (x, y) = (i % cw * S, i / cw * S); let (ww, hh) = (S.min(self.w - x), S.min(self.h - y)); match v.last_mut() { Some(l) if l.1 == y && l.0 + l.2 == x => l.2 += ww, _ => v.push((x, y, ww, hh)) } } let u = self.draw(px, &v, q, 0); used += u.iter().map(|t| t.jpg.len()).sum::<usize>(); t.extend(u) }
         let more = self.rough.iter().any(|r| *r > 0); (t, more) }
     /// 動画から戻るとき: いま出ているのは動画の粗い絵なので、全部を仕上げの対象にする

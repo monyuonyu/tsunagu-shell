@@ -82,7 +82,8 @@ impl ClientWait { pub fn done(mut self, d: &[u8]) -> Result<Session, Bad> { if s
 /// 使い終わった最初の 1 通を覚えておき、録音の使い回しにも黙る
 /// since より前に作られた物は断る（起こし直して忘れたあとに、前の録音へ返事をしない）
 impl Seen { pub fn since(t: u64) -> Seen { Seen { since: t, ..Seen::default() } } }
-#[derive(Default)] pub struct Seen { q: std::collections::VecDeque<(u64, [u8; 32])>, pub since: u64 }
+#[derive(Default)] pub struct Seen { q: std::collections::VecDeque<(u64, [u8; 32])>, pub since: u64, /// 合言葉は合っていたのに、時計のずれで断った秒数（この機械の記録に残すため。相手には言わない）
+    pub skew: Option<i64> }
 pub struct Server { s: Session, ms: T, t: T, peer: Peer, pub who: usize } impl Drop for Server { fn drop(&mut self) { wipe(&mut self.ms) } }
 impl Server {
     /// 最初の 1 通（M1 バイト）。合言葉・時刻・初めて見る物、の 3 つがそろわなければ None＝黙って切る
@@ -90,7 +91,7 @@ impl Server {
         if m.len() != M1 { return None } let (nc, b) = m.split_at(32); let (ct, tag) = b.split_at(b.len() - TAG); let mut hit = None;
         for (i, p) in peers.iter().enumerate() { let mut d = ct.to_vec(); let mut k = knock_key(&p.psk, nc); if chapoly::open(&k, &[0; 12], &[], &mut d, tag.try_into().unwrap()) { hit = Some((i, d)) } wipe(&mut k) }
         let (who, d) = hit?; let at = u64::from_le_bytes(d[..8].try_into().unwrap()); if now < seen.since { seen.since = now + 1 }      // 起動のときに時計が進んでいて、あとで直った。今より前に作られた物は断ったまま、次の秒から受ける
-        if at.abs_diff(now) > SKEW || at < seen.since { return None } while seen.q.front().is_some_and(|x| x.0 + 2 * SKEW + 1 < now) { seen.q.pop_front(); } if seen.q.iter().any(|x| x.1 == nc) { return None } seen.q.push_back((now, nc.try_into().unwrap()));
+        if at.abs_diff(now) > SKEW { seen.skew = Some((at as i64).wrapping_sub(now as i64)); return None } if at < seen.since { return None } while seen.q.front().is_some_and(|x| x.0 + 2 * SKEW + 1 < now) { seen.q.pop_front(); } if seen.q.iter().any(|x| x.1 == nc) { return None } seen.q.push_back((now, nc.try_into().unwrap()));
         let peer = peers[who].clone(); let (mut rm, mut y): ([u8; 32], [u8; 32]) = (r.get()?, r.get()?); let ns: [u8; 32] = r.get()?; let (c, mut pq) = mlkem::encaps(d[8..8 + mlkem::EK].try_into().unwrap(), &rm)?; let mut dh = curve::x25519(&y, d[8 + mlkem::EK..].try_into().unwrap())?;
         let mut out = [&c[..], &curve::x25519_base(&y), &ns].concat(); wipe(&mut rm); wipe(&mut y); let t = note(&note(&[0; 64], m), &out); let (mut s, ms) = begin(&t, &mut pq, &mut dh, &peer.psk, true); let a = auth(me, SRV, &t, r)?; let t = note(&t, &a); out.extend_from_slice(&s.seal(&a).ok()?); Some((Server { s, ms, t, peer, who }, out))
     }

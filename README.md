@@ -11,21 +11,23 @@ Teleport の `tsh`、Tiny SHell とは関係ありません。
 
 ## できること
 - 命令を 1 つ動かす（出力・誤りの出力・終わりの番号・標準入力がそのまま通る）
-- 端末として入る（待つ側が Linux のとき）
-- ファイルを写す（途中で切れても半端な物を残さない）
-- 相手の側の番号を手元で開く（`-L`）、相手を SOCKS5 の出口にする（`-D`）
+- 端末として入る
+- ファイルやフォルダーを写す（途中で切れても半端な物を残さない）
+- 番号の受け渡し: 相手の側の番号を手元で開く（`-L`）、手元の先を相手の側に開く（`-R`）、相手を SOCKS5 の出口にする（`-D`）
+- 相手の画面を見て操作する。文字・ファイル・画像のコピーと、音も
 - 登録していない相手には何も返さず切る
-- 相手の画面を見て操作する（下の「画面」）。文字・ファイル・画像のコピーと、音も
 
-| | つなぐ側 | 待つ側 |
-|---|---|---|
-| Linux（x86_64） | 命令・端末・ファイル | 命令・端末・ファイル |
-| Windows（x86_64） | 命令・ファイル | 命令（PowerShell）・ファイル。端末としてはまだ入れない |
+実行ファイルは、Linux 用と Windows 用の 1 つずつです。つなぐ側にも、待つ側にもなります。動画の回路・音・日本語入力の係などは、動かしたときに使えるかを確かめ、使えなければ使わずに動きます。
 
-相手の側から手元へ向ける受け渡し（`-R`）は、両方の機械に v0.5.0 以降が要ります。
+| | 命令・端末・ファイル | 画面を見る | 画面を見せる |
+|---|---|---|---|
+| Linux（x86_64、glibc 2.28 以降） | ○ | X11 か XWayland のある机 | GNOME の Wayland だけ |
+| Windows 10 1809 以降・11（x86_64） | ○ | ○ | ○ |
+
+確かめた機械は、Ubuntu 24.04（Intel の GPU）と Windows 11（AMD の GPU）です。命令とファイルは、ほかに Ubuntu 20.04・Debian 11/12・Fedora・Arch Linux・openSUSE・AlmaLinux 8 の箱の中でも確かめました。NVIDIA の GPU、AMD の GPU の Linux、Windows 10 は、まだ確かめていません。
 
 ## 入れ方
-[Releases](https://github.com/monyuonyu/tsunagu-shell/releases) から取り、`SHA256SUMS` と照らし合わせます。Linux 版は静的リンクなので、そのまま動きます。
+[Releases](https://github.com/monyuonyu/tsunagu-shell/releases) から取り、`SHA256SUMS` と照らし合わせます。Alpine のような musl の Linux では動きません。
 
 ```
 sha256sum -c SHA256SUMS --ignore-missing
@@ -43,58 +45,57 @@ gh attestation verify tsh-v0.5.0-linux-x86_64 -R monyuonyu/tsunagu-shell
 Windows 版は署名が無いので、SmartScreen の警告が出たり、止められたりすることがあります。遠隔操作のソフトなので、ウイルス対策ソフトが疑わしいと判定することもあります。
 
 ## 使い方
-待つ側で、家の中か VPN の番地を指定して待ちます。**起こした人の権限で、登録した相手の命令が何でも動きます。**
+待つ側で、家の中か VPN の番地を指定して待ちます。**起こした人の権限で、許した相手の命令が何でも動きます。** 画面も見せるなら、もう 1 つ起こします。
 
 ```
-tsh --serve 192.0.2.10:7412
+待つ側$   tsh --serve 192.0.2.10:7412             # 命令・ファイル
+待つ側$   tsh --desk --listen 192.0.2.10:7411     # 画面
 ```
 
-別の端末で、お互いの鍵を交換します。この鍵は人に見られてもかまいません（SSH の公開鍵と同じ考え方です）。
+登録は 1 回で、命令と画面の両方に効きます。お互いの鍵を交換します。この鍵は人に見られてもかまいません（SSH の公開鍵と同じ考え方です）。
 
 ```
-待つ側$   tsh --serve-key                      # 出た 1 行をつなぐ側へ
-つなぐ側$ tsh --add box 192.0.2.10:7412 'tsh1 …'  # 出た「tsh --allow …」を待つ側で打つ
+待つ側$   tsh --serve-key                         # 出た 1 行をつなぐ側へ
+つなぐ側$ tsh --add box 192.0.2.10:7412 'tsh1 …'     # 出た「tsh --allow …」を待つ側で打つ
 ```
 
-あとはつなぐだけです。
+あとはつなぐだけです。命令は 7412 番、画面は 7411 番を組で使います（どちらかで登録すれば、もう一方は読み替えます）。
 
 ```
 tsh box                      # 端末として入る
 tsh box -- uname -a          # 命令を 1 つ
+tsh --view box               # 画面を開く（引数なしの tsh なら、相手の一覧の窓）
 tsh cp a.txt box:docs/       # 送る
 tsh cp box:docs/a.txt .      # もらう
 tsh cp -r 写真 box:docs/      # フォルダーごと（もらうときも -r）
 tsh box -L 8080:localhost:80 # 手元の 8080 番を、相手から見た localhost:80 へ（止めるまで続く）
-tsh box -D 1080              # 手元の 1080 番を SOCKS5 の出口に（通信は相手の機械から出る）
 tsh box -R 9000:localhost:80 # 相手の機械の中の 9000 番を、手元から見た localhost:80 へ
-tsh --list                   # 登録の一覧
-tsh --remove 名前             # 取り消す（使っている最中でも切れる）
+tsh box -D 1080              # 手元の 1080 番を SOCKS5 の出口に（通信は相手の機械から出る）
+```
+
+登録の世話をする命令です。
+
+```
+待つ側$   tsh --list                              # 登録した端末と、できること（画面・命令）
+待つ側$   tsh --commands 名前か番号 off              # 命令をやめて、画面だけにする（on で許す）
+待つ側$   tsh --remove 名前か番号                    # 取り消す（使っている最中でも切れる）
+待つ側$   tsh --desk --allow 'tsh1 …' --as 名前 --text   # はじめから画面だけで登録する
+つなぐ側$ tsh --forget 名前                        # 行き先の一覧から消す
 ```
 
 登録のコードと 6 桁の番号で登録する方法もあります（`tsh --pair 名前`）。Windows で `--serve … --limited` とすると、管理者の権限を捨てて待ちます。
 
-鍵と一覧は、Linux は `~/.config/tsh`、Windows は `%LOCALAPPDATA%\tsh` にあります（`TSH_DIR` で変えられます）。
+行き先と自分の鍵は、Linux は `~/.config/tsh`、Windows は `%LOCALAPPDATA%\tsh` にあります。登録した端末の名簿は、Linux は `~/.local/share/tsunagu`、Windows は `%LOCALAPPDATA%\tsunagu` です。`TSH_DIR` を指定すると、全部をその中に置きます。
 
-## 画面（試作）
-| | 見る側 | 見せる側 |
-|---|---|---|
-| Linux（x86_64） | X11 か XWayland の窓 | GNOME（Wayland）だけ |
-| Windows（x86_64） | 窓 | Windows 11 で確かめています |
+v0.4.0 までに登録した端末がある機械は、前の形（命令だけの名簿）のまま動きます。`tsh --share` と打つと 1 つの形に移ります。画面の名簿に無い端末は引き継げないので、登録し直してください。
 
-見せる側で待ち、お互いの鍵を交換します。命令の登録とは別です。**登録した相手は、画面の前にいる人と同じことができます。**
-
-```
-見せる側$ tsh --desk --listen 192.0.2.10:7411
-見せる側$ tsh --desk --key --text                      # 出た 1 行を見る側へ
-見る側$   tsh --key                                    # 出た 1 行を見せる側へ
-見せる側$ tsh --desk --allow 'tsh1 …' --as 見る側の名前 --text
-見る側$   tsh --screen box 192.0.2.10:7411 'tsh1 …'
-見る側$   tsh --view box                               # 引数なしの tsh なら、相手の一覧の窓
-```
-
-- 絵は、動きが多いときは H.264 か H.265（機械の回路を使います）、ふだんは変わった所だけの JPEG で送ります。配布の Linux 版は静的リンクなので回路を使えず、JPEG だけです。使うときは手元で組み立ててください
-- Ctrl＋Alt＋Enter で全画面、Ctrl＋Alt＋M で音を出す・止める
-- ブラウザから見る口（`--serve … --web … --show`）もありますが、説明はまだ書いていません
+## 画面についての注意（試作）
+- **画面を許した相手は、その画面の前にいる人と同じことができます。** 「画面だけ」は、命令の口を使えないという意味で、できることが少ないという意味ではありません
+- 映すのは主の画面 1 枚だけです
+- 絵は、動きが多いときは H.264 か H.265、ふだんは変わった所だけの JPEG で送ります。動画は画像処理の回路が使えるときだけで、使えない機械では JPEG だけで動きます。Linux の AMD の GPU では Mesa 24.3 以降が要るはずです
+- Ctrl＋Alt＋Enter で全画面（窓に戻るのも同じ）、Ctrl＋Alt＋M で音を出す・止める
+- Linux の一覧の窓には、日本語の字（IPA フォントか、可変でない Noto Sans CJK）が要ります。無くても `tsh --view 名前` は使えます
+- キーは、日本語の鍵盤では「どのキーか」、ほかの鍵盤では記号を「字」で送ります。Ctrl と記号の組み合わせは、相手の鍵盤の並びによって違うキーになることがあります
 
 ## フォルダーの受け渡しの注意
 - 両方の機械に v0.4.0 以降が要ります
@@ -105,7 +106,7 @@ tsh --remove 名前             # 取り消す（使っている最中でも切�
 - 日付はファイルだけ写します。権限は Linux どうしのときだけ写ります
 
 ## ポートの受け渡しの注意
-- 両方の機械に v0.3.0 以降が要ります
+- 両方の機械に v0.3.0 以降が要ります（`-R` は v0.5.0 以降）
 - 番地を書かなければ、手元の機械からだけ使えます（127.0.0.1）。`-L '*:8080:…'` と書くと、同じ網のだれでも使えるようになります
 - 登録した相手は、待つ側の機械から届く所ならどこへでもつなげます。つないだ先は、待つ側の記録に残ります
 - AdGuard for Windows の「localhost をフィルタリングする」が入っていると、同じ機体の中の通信が途中で切れることがあります（[報告](https://github.com/AdguardTeam/AdguardForWindows/issues/6407)）。その設定を切ると直ります
@@ -124,15 +125,19 @@ ML-KEM-1024 と X25519、ML-DSA-87 と Ed25519 を重ね、ChaCha20-Poly1305 で
 このソフトは、AI（Claude）に書かせて、本人が使いながら作っています。
 
 ## 作り方と試験
+Rust 1.89 以降が要ります。よその部品（クレート）は使っていません。
+
 ```
 cargo build --release -p tsunagu-shell
 cargo test --release
 python3 test/tsh_test.py        # Linux。この機体の中だけで通しの試験
+python3 test/one_book_test.py   # Linux。登録と、できることの分け方
 python test/win_loop_test.py tsh.exe   # Windows。同じく、この機体の中だけ
-python3 test/fwd_test.py [tsh]  # ポートの受け渡し。Linux・Windows 共通
+python3 test/fwd_test.py [tsh]  # 番号の受け渡し。Linux・Windows 共通
 python3 test/dir_test.py [tsh]  # フォルダーの受け渡し。同じく共通
 ```
-Windows 版は `--target x86_64-pc-windows-gnu`（MinGW が要ります）、配布の Linux 版は `--target x86_64-unknown-linux-musl` です。
+
+配布の Linux 版は `tools/build-linux.sh`（Docker が要ります）、Windows 版は x86_64 の Linux の上で `cargo build --release -p tsunagu-shell --target x86_64-pc-windows-gnu`（MinGW が要ります）で作ります。Windows の上での組み立てには対応していません。
 
 ## ライセンス
 BSD 3-Clause（[LICENSE](LICENSE)）

@@ -1,11 +1,12 @@
-//! Linux: 届いた H.264 を、画像処理の回路で開く（libva を直接）。色と大きさの変換は CPU（この機械の回路には、変換の口が無い）。並びは libva 2.20 の定義で確かめた
+//! Linux: 届いた H.264 を、画像処理の回路で開く（libva を直接）。色と大きさの変換は CPU（変換の口が無い回路もあるため）。並びは libva 2.20 の定義で確かめた
 use crate::{circuit::{api, put2, put4, Api, P, R}, h264::{self, *}}; use std::{ffi::c_int, os::fd::AsRawFd, ptr::null_mut};
 const NONE: u32 = u32::MAX; fn ck(r: c_int, w: &str) -> R<()> { if r == 0 { Ok(()) } else { Err(format!("回路: {w} {r}")) } }
 pub struct Dec { d: P, _f: std::fs::File, cfg: u32, sps: Option<Sps>, pps: Option<Pps>, ctx: u32, surf: Vec<u32>, st: Store, last: Option<usize>, img: Option<[u8; 120]> } unsafe impl Send for Dec {}
 /// この機械で開けるか（1 度だけ調べる）
 pub fn ready() -> bool { static Y: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *Y.get_or_init(|| { std::env::set_var("LIBVA_MESSAGING_LEVEL", "0"); Dec::new().is_ok() }) }
 impl Dec {
-    pub fn new() -> R<Dec> { let a = api().ok_or("回路の窓口（libva）がありません")?; let f = std::fs::File::options().read(true).write(true).open("/dev/dri/renderD128").map_err(|e| format!("回路を開けません（{e}）"))?; unsafe { let d = (a.vaGetDisplayDRM)(f.as_raw_fd()); if d.is_null() { return Err("回路と話せません".into()) } let (mut x, mut y) = (0, 0); ck((a.vaInitialize)(d, &mut x, &mut y), "始め")?; let mut e = Dec { d, _f: f, cfg: NONE, sps: None, pps: None, ctx: NONE, surf: vec![], st: Store::default(), last: None, img: None };
+    pub fn new() -> R<Dec> { crate::circuit::each(Dec::on) }
+    fn on(f: std::fs::File) -> R<Dec> { let a = api().ok_or("回路の窓口（libva）がありません")?; unsafe { let d = (a.vaGetDisplayDRM)(f.as_raw_fd()); if d.is_null() { return Err("回路と話せません".into()) } let (mut x, mut y) = (0, 0); if let Err(e) = ck((a.vaInitialize)(d, &mut x, &mut y), "始め") { (a.vaTerminate)(d); return Err(e) } let mut e = Dec { d, _f: f, cfg: NONE, sps: None, pps: None, ctx: NONE, surf: vec![], st: Store::default(), last: None, img: None };
         let mut at = [[0u32, 1]]; ck((a.vaCreateConfig)(d, 7, 1, at.as_mut_ptr(), 1, &mut e.cfg), "開く口")?; Ok(e) } }
     fn tidy(&mut self, a: &Api) { unsafe { if let Some(m) = self.img.take() { (a.vaDestroyImage)(self.d, u32::from_le_bytes(m[..4].try_into().unwrap())); } if self.ctx != NONE { (a.vaDestroyContext)(self.d, self.ctx); self.ctx = NONE } if !self.surf.is_empty() { (a.vaDestroySurfaces)(self.d, self.surf.as_mut_ptr(), self.surf.len() as i32); self.surf.clear() } } self.last = None; self.st = Store::default() }
     /// 1 枚分（Annex B）を開く。絵はまだ取り出さない

@@ -2,6 +2,7 @@
 name = "tsunagu-shell"
 version = "0.5.0"
 edition = "2021"
+rust-version = "1.89"
 [[bin]]
 name = "tsh"
 path = "src/main.rs"
@@ -12,4 +13,4 @@ tsunagu-host = { path = "../host" }
 [features]
 demo = ["tsunagu-host/demo"]          # 試験用
 default = ["own"]
-own = ["tsunagu-host/own"]            # ThinkPad の画面を、自作の部品だけで見せる（本番はこれ）
+own = ["tsunagu-host/own"]            # Linux の画面を、自作の部品だけで見せる（ふだんはこれ）

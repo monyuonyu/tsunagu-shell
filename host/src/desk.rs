@@ -6,8 +6,7 @@ use std::{fs::{self, File}, io::{Read, Seek, SeekFrom, Write}, path::{Path, Path
 /// 受け取っている途中のファイル。全部そろってから、まとめてクリップボードに入れる
 struct Up { dir: PathBuf, now: Option<File>, left: u64, all: u64, got: Vec<PathBuf>, bad: String, count: u32 }
 /// 相手の付けた名前から、置いてよい名前を作る（場所の指定・使えない字・Windows の特別な名前を除く）
-pub fn safe(n: &str) -> String { let n = n.rsplit(['/', '\\']).next().unwrap_or(""); let s: String = n.chars().map(|c| if c.is_control() || "<>:\"|?*".contains(c) { '_' } else { c }).take(120).collect(); let s = s.trim_end_matches(['.', ' ']).trim_start_matches(' '); let b = s.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
-    if s.is_empty() { "file".into() } else if matches!(&b[..], "CON" | "PRN" | "AUX" | "NUL") || b.len() == 4 && (b.starts_with("COM") || b.starts_with("LPT")) && b.ends_with(|c: char| c.is_ascii_digit()) { format!("_{s}") } else { s.into() } }
+use tsunagu_net::safe;
 impl Up {
     fn new(root: Option<PathBuf>) -> Result<Up, String> { let e = |e: std::io::Error| format!("置き場を作れません（{e}）"); let root = root.ok_or("サインインしている人の置き場が分かりません")?; fs::create_dir_all(&root).map_err(e)?; for e in fs::read_dir(&root).map_err(e)?.flatten() { if e.metadata().and_then(|m| m.modified()).is_ok_and(|t| SystemTime::now().duration_since(t).is_ok_and(|d| d > Duration::from_secs(86400))) { let _ = fs::remove_dir_all(e.path()); } }      // 1 日たった物は消す
         for n in 0..100 { let dir = root.join(format!("{}-{n}", tsunagu_net::now())); if fs::create_dir(&dir).is_ok() { return Ok(Up { dir, now: None, left: 0, all: 0, got: vec![], bad: String::new(), count: 0 }) } } Err("置き場を作れません".into()) }
@@ -34,4 +33,4 @@ pub fn work(r: Receiver<In>, say: impl Fn(Vec<u8>) -> bool) {
         _ => continue }; if !say(m) { break } }
     os::as_user(|| for d in made { let _ = fs::remove_dir_all(d); }); if let Some(u) = up { os::as_user(|| fs::remove_dir_all(&u.dir)); }      // 途中で切れた物は残さない
 }
-#[cfg(test)] mod tests { #[test] fn names() { for (a, b) in [("a.txt", "a.txt"), ("../../x", "x"), ("C:\\w\\y.exe", "y.exe"), ("..", "file"), ("", "file"), ("con.txt", "_con.txt"), ("a:b?.txt. ", "a_b_.txt"), ("日本 語.pdf", "日本 語.pdf"), ("COM1", "_COM1"), (".bashrc", ".bashrc")] { assert_eq!(super::safe(a), b) } } }
+#[cfg(test)] mod tests { #[test] fn names() { for (a, b) in [("a.txt", "a.txt"), ("../../x", "x"), ("C:\\w\\y.exe", "y.exe"), ("..", "file"), ("", "file"), ("con.txt", "_con.txt"), ("a:b?.txt. ", "a_b_.txt"), ("日本 語.pdf", "日本 語.pdf"), ("COM1", "_COM1"), (".bashrc", ".bashrc")] { assert_eq!(tsunagu_net::safe(a), b) } } }

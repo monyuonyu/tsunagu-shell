@@ -1,4 +1,4 @@
-//! TLS 1.3 のサーバー側（RFC 8446）。OpenSSL などは使わない。実験用
+//! TLS 1.3 のサーバー側（RFC 8446）。OpenSSL などは使わない。自分で HTTPS を受けるとき（tsh --serve … --web …）と、実験ページで使う。人間の専門家の監査は受けていない
 //! 組み合わせは 1 つだけ: X25519MLKEM768・ECDSA P-256・ChaCha20-Poly1305・SHA-256。古い版・再開・0-RTT・相手の証明書は無い
 pub mod mlkem768; pub mod p256; pub mod sha2; pub(crate) use tsunagu_core::{hash, wipe};
 use sha2::{hmac, label, sha256, H}; use std::{io::{Read, Write}, sync::{Arc, Mutex}}; use tsunagu_core::{chapoly, curve, proto::Rng, same};

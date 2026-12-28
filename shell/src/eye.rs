@@ -17,7 +17,7 @@ impl Canvas {
 }
 /// 四角をほどく。多いときは手分けする
 pub fn open(t: &[Tile]) -> Vec<Option<(usize, usize, Vec<u8>)>> { let n = std::thread::available_parallelism().map_or(1, |n| n.get()).min(4); if t.iter().map(|t| t.4.len()).sum::<usize>() < 60_000 || n == 1 { return t.iter().map(|t| jpeg::decode(&t.4)).collect() } let next = std::sync::atomic::AtomicUsize::new(0); let mut o: Vec<_> = t.iter().map(|_| None).collect(); std::thread::scope(|s| { let hs: Vec<_> = (0..n).map(|_| s.spawn(|| { let mut v = vec![]; loop { let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed); let Some(t) = t.get(i) else { return v }; v.push((i, jpeg::decode(&t.4))) } })).collect(); for h in hs { for (i, d) in h.join().unwrap_or_default() { o[i] = d } } }); o }
-/// (w, h) の絵を (ow, oh) に伸び縮みさせ、そのうち r の分を 1 行ずつ渡す。間は直線でならす。半分より小さくするときは、先に縦横を平均して細かい字のちらつきを抑える
+/// (w, h) の絵を (ow, oh) に伸び縮みさせ、そのうち r の分を 1 行ずつ渡す。間は直線でならす
 fn scale(px: &[u8], w: usize, h: usize, (ow, oh): (usize, usize), r: Rect, out: &mut dyn FnMut(usize, &[u8])) { let at = |i: usize, o: usize, n: usize| { let p = (((2 * i + 1) * n * 128) / o) as i64 - 128; let p = p.clamp(0, (n as i64 - 1) * 256) as usize; (p >> 8, ((p >> 8) + 1).min(n - 1), (p & 255) as u32) }; let xs: Vec<_> = (r.x..r.x + r.w).map(|i| at(i, ow, w)).collect(); let mut l = vec![255u8; r.w * 4];
     for j in 0..r.h { let (y0, y1, fy) = at(r.y + j, oh, h); let (a, b) = (&px[y0 * w * 4..][..w * 4], &px[y1 * w * 4..][..w * 4]); for (o, &(x0, x1, fx)) in l.chunks_exact_mut(4).zip(&xs) { for c in 0..3 { let p = a[x0 * 4 + c] as u32 * (256 - fx) + a[x1 * 4 + c] as u32 * fx; let q = b[x0 * 4 + c] as u32 * (256 - fx) + b[x1 * 4 + c] as u32 * fx; o[c] = ((p * (256 - fy) + q * fy + 32768) >> 16) as u8 } } out(j, &l) } }
 #[cfg(test)] mod tests { use super::*;

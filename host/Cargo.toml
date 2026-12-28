@@ -2,6 +2,7 @@
 name = "tsunagu-host"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.89"
 [lib]
 name = "tsunagu_host"
 [[bin]]
@@ -11,4 +12,5 @@ path = "src/main.rs"
 tsunagu-net = { path = "../net" }
 [features]
 demo = []          # Linux で、本物の画面のかわりに試し絵を出す（試験用）
-own = []           # ThinkPad の画面を、自作の部品だけで見せる（作りかけ。そろったら、こちらだけにする）
+default = ["own"]
+own = []           # Linux の画面を、自作の部品だけで見せる（ふだんはこれ）

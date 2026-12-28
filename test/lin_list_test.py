@@ -5,7 +5,7 @@ import os,socket,subprocess,sys,tempfile,time
 from pathlib import Path
 if not os.environ.get('TSU_XVFB'):
     e={**os.environ,'TSU_XVFB':'1','GDK_BACKEND':'x11'};e.pop('WAYLAND_DISPLAY',None);e['DBUS_SESSION_BUS_ADDRESS']='unix:path=/nonexistent';sys.exit(subprocess.run(['xvfb-run','-a','-s','-screen 0 1600x1000x24','python3',__file__,*sys.argv[1:]],env=e).returncode)
-R=Path(__file__).resolve().parent.parent;B=R/'target/release/tsh';DEMO=R/'target/demo/release/tsunagu';T=Path(tempfile.mkdtemp(prefix='tsl-'));ng=0;s=socket.create_server(('127.0.0.1',0));H=s.getsockname()[1];s.close();P=sys.argv[1] if sys.argv[1:] else None
+R=Path(__file__).resolve().parent.parent;B=Path(os.environ.get('TSH_BIN') or R/'target/release/tsh').resolve();DEMO=R/'target/demo/release/tsunagu';T=Path(tempfile.mkdtemp(prefix='tsl-'));ng=0;s=socket.create_server(('127.0.0.1',0));H=s.getsockname()[1];s.close();P=sys.argv[1] if sys.argv[1:] else None
 def ok(n,c,x=''):
     global ng;print('合格' if c else 'だめ',n,'' if c else str(x)[-500:],flush=True);ng+=not c
 def wait(f,t=8):

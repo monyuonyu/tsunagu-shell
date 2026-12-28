@@ -2,7 +2,7 @@
 """命令を打つ道具（tsh）の通し試験。全部この機体の中・別のフォルダ。 python3 test/tsh_test.py"""
 import os,pty,re,select,signal,socket,subprocess,sys,tempfile,time,hashlib,threading
 from pathlib import Path
-B=Path(__file__).resolve().parent.parent/'target/release/tsh';T=Path(tempfile.mkdtemp(prefix='tsh-'));ng=0
+B=Path(os.environ.get('TSH_BIN') or Path(__file__).resolve().parent.parent/'target/release/tsh').resolve();T=Path(tempfile.mkdtemp(prefix='tsh-'));ng=0
 def ok(n,c,x=''):
     global ng;print('合格' if c else 'だめ',n,'' if c else x,flush=True);ng+=not c
 s=socket.create_server(('127.0.0.1',0));P=s.getsockname()[1];s.close();A=f'127.0.0.1:{P}'

@@ -25,7 +25,7 @@ jobs:
       - run: python3 test/dir_test.py target/x86_64-unknown-linux-musl/release/tsh
       - name: 登録と、画面の窓（仮想の画面の中で、試し絵を相手に）
         run: |
-          mkdir -p target/release && cp target/x86_64-unknown-linux-musl/release/tsh target/release/tsh && test/demo.sh
+          export TSH_BIN=target/x86_64-unknown-linux-musl/release/tsh; test/demo.sh
           python3 test/one_book_test.py && python3 test/lin_view_test.py && python3 test/lin_list_test.py
       - run: |
           v=v$(grep -m1 '^version' shell/Cargo.toml | cut -d'"' -f2); mkdir dist

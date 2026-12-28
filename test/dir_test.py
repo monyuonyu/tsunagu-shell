@@ -55,7 +55,21 @@ try:
     def mid(*a,stop):
         p=subprocess.Popen([B,'cp','-r',*map(str,a)],env=C,stderr=subprocess.PIPE);time.sleep(.6);live=p.poll() is None;stop(p);e=p.communicate(timeout=60)[1];return live,p.returncode,e.decode('utf8','replace')
     r=mid(g,'me:',stop=lambda p:p.kill());time.sleep(1.5);done=[p for p in (H/'大きい').iterdir()];ok('途中で切れても、半端な物が残らない',r[0] and left(H)==[] and all(p.stat().st_size==64<<20 for p in done) and len(done)<12,(r,left(H),len(done)))
-    r=mid(f'me:{g}',T/'受け',stop=lambda p:subprocess.run([B,'--remove','ためし'],env=S,capture_output=True));ok('取り消すと、写している最中でも切れる',r[1]!=0 or not r[0],r);live=r[0] and r[1]!=0;ok('　受け側に半端な物が残らない',left(T/'受け')==[]);print('　（最中に切れたか:',live,'）');subprocess.run([B,'--allow','ためし',k],env=S,capture_output=True)
+    # 速い機械だと、取り消しが効く（3 秒ごとに見る）前に写し終わる。1 秒 40 MB に絞った中継を通す
+    px=socket.create_server(('127.0.0.1',0));hf=Path(C['TSH_DIR'])/'hosts.txt';l=[x for x in hf.read_text('utf8').splitlines() if x.startswith('me\t')][0].split('\t');hf.write_text(hf.read_text('utf8')+'\t'.join(['osoi',f'127.0.0.1:{px.getsockname()[1]}',*l[2:]])+'\n','utf8')
+    def pump(a,b,slow):
+        try:
+            while d:=a.recv(1<<18):
+                b.sendall(d)
+                if slow:time.sleep(len(d)/40e6)
+        except OSError:pass
+        for x in(a,b):
+            try:x.shutdown(2)
+            except OSError:pass
+    def relay():
+        c,_=px.accept();h,q=l[1].rsplit(':',1);u=socket.create_connection((h,int(q)));threading.Thread(target=pump,args=(c,u,False),daemon=True).start();pump(u,c,True)
+    threading.Thread(target=relay,daemon=True).start()
+    r=mid(f'osoi:{g}',T/'受け',stop=lambda p:subprocess.run([B,'--remove','ためし'],env=S,capture_output=True));ok('取り消すと、写している最中でも切れる',r[0] and r[1]!=0,r);live=r[0] and r[1]!=0;ok('　受け側に半端な物が残らない',left(T/'受け')==[]);print('　（最中に切れたか:',live,'）');subprocess.run([B,'--allow','ためし',k],env=S,capture_output=True)
     if OLD:
         serve('old',OLD);r=run('cp','-r',s,'old:旧');r2=run('cp','-r','old:小',T/'旧2');ok('相手が旧版なら、そう言う','古い' in r.e and '古い' in r2.e and r.returncode!=0!=r2.returncode and not (T/'旧2').exists() and not (H/'旧').exists(),(r.e,r2.e))
         r=run('cp',s/'a.txt','old:旧.txt');r2=run('cp','me:旧.txt',T/'旧.txt',b=OLD);ok('1 つずつの受け渡しは、旧版とも通じる',r.returncode==r2.returncode==0 and (T/'旧.txt').read_text()=='新',(r.e,r2.e))

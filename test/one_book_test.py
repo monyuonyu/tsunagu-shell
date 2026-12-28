@@ -2,7 +2,7 @@
 """登録を画面と命令で 1 つにしたときの試験。画面だけ許した端末が、命令を打てないこと。全部この機体の中・別のフォルダ。 先に test/demo.sh   python3 test/one_book_test.py"""
 import os,socket,subprocess,sys,tempfile,time
 from pathlib import Path
-R=Path(__file__).resolve().parent.parent;B=R/'target/release/tsh';D=R/'target/demo/release/tsunagu';T=Path(tempfile.mkdtemp(prefix='tso-'));ng=0
+R=Path(__file__).resolve().parent.parent;B=Path(os.environ.get('TSH_BIN') or R/'target/release/tsh').resolve();D=R/'target/demo/release/tsunagu';T=Path(tempfile.mkdtemp(prefix='tso-'));ng=0
 def ok(n,c,x=''):
     global ng;print('合格' if c else 'だめ',n,'' if c else str(x)[-400:],flush=True);ng+=not c
 def port():

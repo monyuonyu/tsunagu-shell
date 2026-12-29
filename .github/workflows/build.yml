@@ -12,27 +12,31 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: |
-          sudo apt-get update -q && sudo apt-get install -yq gcc-mingw-w64-x86-64 dbus xvfb xdotool xsel ffmpeg imagemagick fonts-noto-cjk python3-gi gir1.2-gtk-3.0
-          rustup toolchain install $RUST --profile minimal -t x86_64-pc-windows-gnu && rustup default $RUST
+          sudo apt-get update -q
+          sudo apt-get install -yq gcc-mingw-w64-x86-64 dbus xvfb xdotool xsel ffmpeg imagemagick fonts-noto-cjk python3-gi gir1.2-gtk-3.0
+          rustup toolchain install $RUST --profile minimal -t x86_64-pc-windows-gnu
+          rustup default $RUST
       - name: タグと Cargo.toml の版が同じか
         if: startsWith(github.ref, 'refs/tags/')
-        run: test "$GITHUB_REF_NAME" = "v$(grep -m1 '^version' shell/Cargo.toml | cut -d'"' -f2)"
+        run: test "$GITHUB_REF_NAME" = "v$(grep -m1 '^version' crates/shell/Cargo.toml | cut -d'"' -f2)"
       - run: cargo test --release --locked
       - run: cargo build --release --locked -p tsunagu-shell --target x86_64-pc-windows-gnu
       - name: Linux 版（古めの Linux の上で組み立てて、多くの Linux で動くようにする）
         run: tools/build-linux.sh
       - run: python3 -I tools/check-exe.py target/x86_64-pc-windows-gnu/release/tsh.exe
-      - run: TSH_BIN=target/linux/release/tsh python3 test/tsh_test.py
-      - run: python3 test/fwd_test.py target/linux/release/tsh
-      - run: python3 test/dir_test.py target/linux/release/tsh
+      - run: TSH_BIN=target/linux/release/tsh python3 test/tsh/tsh_test.py
+      - run: python3 test/tsh/fwd_test.py target/linux/release/tsh
+      - run: python3 test/tsh/dir_test.py target/linux/release/tsh
       - name: 登録と、画面の窓（仮想の画面の中で、試し絵を相手に）
         run: |
           export TSH_BIN=target/linux/release/tsh; test/demo.sh
-          python3 test/one_book_test.py && python3 test/lin_view_test.py && python3 test/lin_list_test.py
+          python3 test/tsh/one_book_test.py
+          python3 test/linux/lin_view_test.py
+          python3 test/linux/lin_list_test.py
       - name: コピーと貼り付け（にせの机を相手に）
-        run: cargo build --release --locked -p tsunagu-host --example copy && python3 test/lin_copy_test.py
+        run: cargo build --release --locked -p tsunagu-host --example copy && python3 test/linux/lin_copy_test.py
       - run: |
-          v=v$(grep -m1 '^version' shell/Cargo.toml | cut -d'"' -f2); mkdir dist
+          v=v$(grep -m1 '^version' crates/shell/Cargo.toml | cut -d'"' -f2); test "$v" != v; mkdir dist
           cp target/linux/release/tsh dist/tsh-$v-linux-x86_64; cp target/x86_64-pc-windows-gnu/release/tsh.exe dist/tsh-$v-windows-x86_64.exe
           cd dist && sha256sum tsh-* | tee SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -46,7 +50,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: dist, path: dist }
       - shell: bash
-        run: python test/win_loop_test.py dist/tsh-*-windows-x86_64.exe && python test/fwd_test.py dist/tsh-*-windows-x86_64.exe && python test/dir_test.py dist/tsh-*-windows-x86_64.exe
+        run: python test/windows/win_loop_test.py dist/tsh-*-windows-x86_64.exe && python test/tsh/fwd_test.py dist/tsh-*-windows-x86_64.exe && python test/tsh/dir_test.py dist/tsh-*-windows-x86_64.exe
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [build, windows]

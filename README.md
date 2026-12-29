@@ -31,13 +31,13 @@ Teleport の `tsh`、Tiny SHell とは関係ありません。
 
 ```
 sha256sum -c SHA256SUMS --ignore-missing
-install -m 755 tsh-v0.6.0-linux-x86_64 ~/.local/bin/tsh
+install -m 755 tsh-v0.7.0-linux-x86_64 ~/.local/bin/tsh
 ```
 
 配布物は、このリポジトリの GitHub Actions がソースから組み立てた物です。どのコミットから作られたかは、次で確かめられます。
 
 ```
-gh attestation verify tsh-v0.6.0-linux-x86_64 -R monyuonyu/tsunagu-shell
+gh attestation verify tsh-v0.7.0-linux-x86_64 -R monyuonyu/tsunagu-shell
 ```
 
 このリポジトリは 2026-12-28 に `tsunagu-tsh` から `tsunagu-shell` へ名前を変えました（tsh は tsunagu shell の略です）。v0.4.0 までの配布物は前の名前のときに作った物なので、`-R monyuonyu/tsunagu-tsh` で確かめます。
@@ -91,6 +91,7 @@ v0.4.0 までに登録した端末がある機械は、前の形（命令だけ�
 
 ## 画面についての注意（試作）
 - **画面を許した相手は、その画面の前にいる人と同じことができます。** 「画面だけ」は、命令の口を使えないという意味で、できることが少ないという意味ではありません
+- 携帯では「その他」の「全画面」で、アドレスの行と下の列をしまえます。右下の丸いつまみで、下の列を出し入れします（つまみは引きずって動かせます）
 - 相手の画面が 2 枚以上あるときは、はじめは主の画面が映ります。上の端の帯の「画面 1・2・3」「全部」か、Ctrl＋Alt＋数字（0 で全部）で切り替えます。携帯では、下に出る列で選びます。見ている間に抜き差ししても切れません（見せる側も見る側も v0.6.0 以降）
 - 絵は、動きが多いときは H.264 か H.265、ふだんは変わった所だけの JPEG で送ります。動画は画像処理の回路が使えるときだけで、使えない機械では JPEG だけで動きます。Linux では、Intel・AMD は libva、NVIDIA はドライバー（470 以降）に付いてくる NVENC を使います。AMD の GPU では Mesa 24.3 以降が要るはずです。NVIDIA の Linux で見る側になるときは、JPEG で受け取ります
 - Ctrl＋Alt＋Enter で全画面（窓に戻るのも同じ）、Ctrl＋Alt＋M で音を出す・止める
@@ -130,11 +131,11 @@ Rust 1.89 以降が要ります。よその部品（クレート）は使って�
 ```
 cargo build --release -p tsunagu-shell
 cargo test --release
-python3 test/tsh_test.py        # Linux。この機体の中だけで通しの試験
-python3 test/one_book_test.py   # Linux。登録と、できることの分け方
-python test/win_loop_test.py tsh.exe   # Windows。同じく、この機体の中だけ
-python3 test/fwd_test.py [tsh]  # 番号の受け渡し。Linux・Windows 共通
-python3 test/dir_test.py [tsh]  # フォルダーの受け渡し。同じく共通
+python3 test/tsh/tsh_test.py        # Linux。この機体の中だけで通しの試験
+test/demo.sh && python3 test/tsh/one_book_test.py   # Linux。登録と、できることの分け方
+python test/windows/win_loop_test.py tsh.exe   # Windows。同じく、この機体の中だけ
+python3 test/tsh/fwd_test.py [tsh]  # 番号の受け渡し。Linux・Windows 共通
+python3 test/tsh/dir_test.py [tsh]  # フォルダーの受け渡し。同じく共通
 ```
 
 配布の Linux 版は `tools/build-linux.sh`（Docker が要ります）、Windows 版は x86_64 の Linux の上で `cargo build --release -p tsunagu-shell --target x86_64-pc-windows-gnu`（MinGW が要ります）で作ります。Windows の上での組み立てには対応していません。

@@ -1,6 +1,7 @@
 [workspace]
-members = ["core", "net", "tls", "wasm", "web", "host", "shell"]
+members = ["crates/*"]
 resolver = "2"
+
 [profile.release]
 overflow-checks = true
 strip = true

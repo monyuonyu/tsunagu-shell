@@ -1,0 +1,14 @@
+[package]
+name = "tsunagu-shell"
+version = "0.7.0"
+edition = "2021"
+rust-version = "1.89"
+[[bin]]
+name = "tsh"
+path = "src/main.rs"
+[dependencies]
+tsunagu-net = { path = "../net" }
+tsunagu-web = { path = "../web" }
+tsunagu-host = { path = "../host" }
+[features]
+demo = ["tsunagu-host/demo"]          # 試験用

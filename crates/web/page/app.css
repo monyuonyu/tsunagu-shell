@@ -237,7 +237,8 @@ h1 {
   background: #fff;
 }
 #bykey button,
-#clip button {
+#clip button,
+#kept button {
   font: inherit;
   font-size: 15px;
   font-weight: 600;
@@ -605,7 +606,8 @@ button:focus-visible {
   font-size: 14px;
   box-shadow: 0 4px 16px #0004;
 }
-#clip {
+#clip,
+#kept {
   width: min(92vw, 460px);
   border: 0;
   border-radius: 22px;
@@ -613,7 +615,8 @@ button:focus-visible {
   color: inherit;
   box-shadow: 0 16px 60px #0006;
 }
-#clip::backdrop {
+#clip::backdrop,
+#kept::backdrop {
   background: #0d111780;
 }
 #clip p {
@@ -624,15 +627,48 @@ button:focus-visible {
     15px/1.5 system-ui,
     sans-serif;
 }
-#clip div {
+#clip div,
+#kept .end {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 12px;
 }
-#clip #cn {
+#clip #cn,
+#kept #keptx {
   background: var(--fill);
   color: inherit;
+}
+#keptl {
+  max-height: 50vh;
+  overflow: auto;
+}
+#keptl > div {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+#keptl button {
+  margin: 0;
+  min-width: 0;
+  background: var(--fill);
+  color: inherit;
+}
+#keptl button:first-child {
+  flex: 1;
+  text-align: left;
+}
+#keptl small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--sub);
+  font-weight: 400;
+}
+#keptl .no {
+  color: var(--red);
+  font-size: 13px;
 }
 #term {
   position: fixed;

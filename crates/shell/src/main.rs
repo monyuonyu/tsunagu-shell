@@ -9,6 +9,7 @@ mod copy;
 mod enrol;
 mod fwd;
 mod half;
+mod keep;
 mod line;
 #[cfg(unix)]
 mod linux;
@@ -29,6 +30,7 @@ use call::*;
 use command::*;
 use copy::*;
 use enrol::*;
+use keep::serve_kept;
 use listen::*;
 use serve::*;
 use std::{
@@ -206,6 +208,7 @@ fn go() -> Result<i32, E> {
     match v[..] {
         // 待つ側
         ["--serve", at, ref o @ ..] => listen(sd, at, o),
+        ["--keeper", d] => keep::keeper(Path::new(d)),
         ["--share"] => share(sd),
         ["--commands", n, x @ ("on" | "off")] => command_right(n, x == "on"),
         ["--list"] => show_list(dir, sd),
@@ -250,6 +253,15 @@ fn go() -> Result<i32, E> {
             [] => remote(dir, h, pty::tty(), ""),
             ["-t", "--", ref c @ ..] if !c.is_empty() => remote(dir, h, true, &c.join(" ")),
             ["--", ref c @ ..] if !c.is_empty() => remote(dir, h, false, &c.join(" ")),
+            ["--keep", n] | ["--keep", n, "-t"] => keep::hold(dir, h, n, true, ""),
+            ["--keep", n, "--", ref c @ ..] if !c.is_empty() => {
+                keep::hold(dir, h, n, false, &c.join(" "))
+            }
+            ["--keep", n, "-t", "--", ref c @ ..] if !c.is_empty() => {
+                keep::hold(dir, h, n, true, &c.join(" "))
+            }
+            ["--keeps"] => keep::table(dir, h),
+            ["--stop", n] => keep::stop(dir, h, n),
             ["-L" | "-D" | "-R", ..] => forward(dir, h, o),
             _ => usage(),
         },
@@ -265,6 +277,9 @@ const USAGE: &str = "\
   tsh                   相手の一覧の窓を出す（画面の無い所ではこの説明）
   tsh 名前              入る（名前は、あだ名か、登録した番地）
   tsh 名前 -- 命令      命令を 1 つ動かす（画面を使う物は 名前 -t -- 命令）
+  tsh 名前 --keep 呼び名             離れても残る端末に入る（無ければ作る。Ctrl＋] で離れ、同じ命令で戻る）
+  tsh 名前 --keep 呼び名 -- 命令     線が切れても続く形で動かす（切れたら自分でつなぎ直す）
+  tsh 名前 --keeps　--stop 呼び名    残る命令の一覧・止める（終わった物は記録を消す）
   tsh cp 元 名前:先     写す（逆も。フォルダーごとは tsh cp -r 元 名前:先）
   tsh 名前 -L 8080:localhost:80   手元の 8080 番を、相手から見た localhost:80 へ（何組でも。止めるまで続く）
   tsh 名前 -D 1080      手元の 1080 番を SOCKS5 の出口にする（通信は相手の機械から出る）

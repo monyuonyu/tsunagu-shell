@@ -207,6 +207,9 @@ pub(crate) fn run(
         return command(w, next, tty, (cols, rows), &cmd, ok);
     }
     guard(&w.out, &w.end, ok);
+    if matches!(first, Up::Keep(_) | Up::Kept | Up::Stop(_)) {
+        return serve_kept(w, next, first);
+    }
     match first {
         Up::Forward => forward_ports(w, &mut next),
         Up::GetAll(p) => folder(w, &p, |w, miss| {

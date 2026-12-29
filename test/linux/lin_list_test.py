@@ -11,7 +11,17 @@ if not os.environ.get("TSU_XVFB"):
     e["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/nonexistent"
     sys.exit(
         subprocess.run(
-            ["xvfb-run", "-a", "-s", "-screen 0 1600x1000x24", "python3", __file__, *sys.argv[1:]],
+            [
+                "xvfb-run",
+                "-a",
+                "-n",
+                str(100 + os.getpid() % 800),
+                "-s",
+                "-screen 0 1600x1000x24",
+                "python3",
+                __file__,
+                *sys.argv[1:],
+            ],
             env=e,
         ).returncode
     )

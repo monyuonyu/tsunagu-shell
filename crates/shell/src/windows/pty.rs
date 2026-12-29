@@ -371,7 +371,14 @@ pub fn plain(cmd: &str) -> io::Result<Child> {
     }
     Ok(p)
 }
-
+/// 親と切り離して起こす。タスクの係の囲いから出られないとき（--limited など）は、親と一緒に止まる形で起こす
+pub fn apart(c: &mut Command) -> io::Result<Child> {
+    const HIDDEN: u32 = 0x0800_0000;
+    const OUTSIDE: u32 = 0x0100_0000;
+    c.creation_flags(HIDDEN | OUTSIDE)
+        .spawn()
+        .or_else(|_| c.creation_flags(HIDDEN).spawn())
+}
 #[repr(C)]
 struct Si {
     cb: u32,

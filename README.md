@@ -31,13 +31,13 @@ Teleport の `tsh`、Tiny SHell とは関係ありません。
 
 ```
 sha256sum -c SHA256SUMS --ignore-missing
-install -m 755 tsh-v0.7.0-linux-x86_64 ~/.local/bin/tsh
+install -m 755 tsh-v0.8.0-linux-x86_64 ~/.local/bin/tsh
 ```
 
 配布物は、このリポジトリの GitHub Actions がソースから組み立てた物です。どのコミットから作られたかは、次で確かめられます。
 
 ```
-gh attestation verify tsh-v0.7.0-linux-x86_64 -R monyuonyu/tsunagu-shell
+gh attestation verify tsh-v0.8.0-linux-x86_64 -R monyuonyu/tsunagu-shell
 ```
 
 このリポジトリは 2026-12-28 に `tsunagu-tsh` から `tsunagu-shell` へ名前を変えました（tsh は tsunagu shell の略です）。v0.4.0 までの配布物は前の名前のときに作った物なので、`-R monyuonyu/tsunagu-tsh` で確かめます。
@@ -65,6 +65,8 @@ Windows 版は署名が無いので、SmartScreen の警告が出たり、止め
 tsh box                      # 端末として入る
 tsh box -- uname -a          # 命令を 1 つ
 tsh --view box               # 画面を開く（引数なしの tsh なら、相手の一覧の窓）
+tsh box --keep 仕事           # 離れても残る端末に入る（tmux のように、続きから戻れる）
+tsh box --keep build -- make # 線が切れても続く形で、命令を動かす
 tsh cp a.txt box:docs/       # 送る
 tsh cp box:docs/a.txt .      # もらう
 tsh cp -r 写真 box:docs/      # フォルダーごと（もらうときも -r）
@@ -97,6 +99,16 @@ v0.4.0 までに登録した端末がある機械は、前の形（命令だけ�
 - Ctrl＋Alt＋Enter で全画面（窓に戻るのも同じ）、Ctrl＋Alt＋M で音を出す・止める
 - Linux の一覧の窓には、日本語の字（IPA フォントか、可変でない Noto Sans CJK）が要ります。無くても `tsh --view 名前` は使えます
 - キーは、日本語の鍵盤では「どのキーか」、ほかの鍵盤では記号を「字」で送ります。Ctrl と記号の組み合わせは、相手の鍵盤の並びによって違うキーになることがあります
+
+## 残る端末と命令（--keep）
+- 両方の機械に v0.8.0 以降が要ります。`--keep` の後ろは、好きな呼び名です
+- 端末は Ctrl＋] で離れます。中で動いている物は続き、同じ命令で戻れます。ほかの機械から入ることも、2 か所から同時に見ることもできます。画面の分割はありません
+- 命令は、線が切れると自分でつなぎ直し（30 分まで）、出力の続きと終わりの番号を受け取ります。Ctrl＋C は見るのをやめるだけです。打つ物（標準入力）は渡せません
+- 携帯などのブラウザから命令を打つときは、いつも残る端末になります。画面を閉じたり電波が切れたりしても、開き直せば続きからです。ほかの機械で残した物があるときは、選ぶ一覧が出ます
+- `tsh box --keeps` で一覧、`tsh box --stop 呼び名` で止めます。終わった物は、これで記録が消えます（放っておいても、終わって 7 日より後に片づきます）
+- 待つ側の tsh を止めても続きます。機械の電源を切ると消えます。Windows で `--limited` を付けて待つときと、Linux の systemd の係（`KillMode=process` にしていないとき）は、待つ側と一緒に止まります
+- 出力は、待つ側の本人のフォルダーに記録されます（1 つ 64 MB まで。超えると古い方から捨てます）
+- 登録を取り消した端末からは見られなくなりますが、その端末が残した命令は動き続けます。`--keeps` で確かめて止めてください
 
 ## フォルダーの受け渡しの注意
 - 両方の機械に v0.4.0 以降が要ります

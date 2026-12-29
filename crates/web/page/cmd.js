@@ -12,15 +12,16 @@ let tgr = null,
   code = null,
   leave = null,
   bye = false;
-const sput = (d) => {
-    if (tlive && ws.readyState === 1) {
-      put(d);
-      const n = W.seal();
-      if (n > 0) {
-        const b = got(n);
-        for (let i = 0; i < b.length; i += 60000) ws.send(b.subarray(i, i + 60000));
-      }
+const rawput = (d) => {
+    put(d);
+    const n = W.seal();
+    if (n > 0) {
+      const b = got(n);
+      for (let i = 0; i < b.length; i += 60000) ws.send(b.subarray(i, i + 60000));
     }
+  },
+  sput = (d) => {
+    if (tlive && ws.readyState === 1) rawput(d);
   },
   typed = (s) => {
     if (!s) return;
@@ -68,6 +69,96 @@ function fitterm() {
   later();
 }
 new ResizeObserver(() => fitterm()).observe(tv);
+const FAR = {
+    far: '相手の機械に届きません。命令の待ち受けが動いているか確かめてください',
+    no: '断られました。相手の機械で、この端末の鍵を命令用に許しているか確かめてください',
+  },
+  FRESH = new Uint8Array(8).fill(255),
+  MINE = '携帯',
+  nap = (ms) => new Promise((y) => setTimeout(y, ms));
+// 1 つ頼んで、返事を最後まで受け取る。古い相手（残る端末を知らない）は何も言わずに切るので null
+async function asking(line, d) {
+  const pipe = await line();
+  rawput(d);
+  const td = new TextDecoder();
+  let text = '',
+    ok = false;
+  try {
+    for (;;) {
+      const m = await letter(pipe, () => 0);
+      if (m[0] === 0x33) ok = true;
+      else if (m[0] === 0x30 || m[0] === 0x31) text += td.decode(m.subarray(1), { stream: true });
+      else if (m[0] === 0x32) return { text, code: new DataView(m.buffer).getInt32(1, true) };
+    }
+  } catch (e) {
+    if (ok) throw e;
+    return null;
+  } finally {
+    kill(ws);
+  }
+}
+// 残っている物の一覧から選ぶ。戻りは { n: 呼び名, tty }、やめたら null
+function choose(rows, stop) {
+  const d = $('#kept'),
+    L = $('#keptl');
+  return new Promise((y) => {
+    let r = null;
+    const pick = (n, tty) => {
+        r = { n, tty };
+        d.close();
+      },
+      draw = () => {
+        L.replaceChildren(
+          ...rows.map((x) => {
+            const e = document.createElement('div'),
+              go = document.createElement('button'),
+              no = document.createElement('button'),
+              what = document.createElement('small');
+            go.textContent = x.n;
+            what.textContent = x.s + '・' + x.t + (x.tty ? '' : '　' + x.c);
+            go.append(what);
+            go.onclick = () => pick(x.n, x.tty);
+            const run = x.s === '動いている';
+            no.className = 'no';
+            no.textContent = run ? '止める' : '消す';
+            no.onclick = async () => {
+              if (run && !no.dataset.sure) {
+                no.dataset.sure = 1;
+                no.textContent = '本当に止める';
+                return;
+              }
+              no.disabled = true;
+              try {
+                await stop(x.n);
+                rows = rows.filter((z) => z !== x);
+                draw();
+              } catch (e) {
+                no.textContent = 'だめでした';
+              }
+            };
+            e.append(go, no);
+            return e;
+          }),
+        );
+      };
+    draw();
+    $('#keptn').onclick = () => {
+      const has = new Set(rows.map((x) => x.n));
+      let n = MINE;
+      for (let i = 2; has.has(n); i++) n = MINE + i;
+      pick(n, true);
+    };
+    $('#keptx').onclick = () => d.close();
+    d.onclose = () => y(r);
+    d.showModal();
+  });
+}
+const keptrows = (t) =>
+  t
+    .split('\n')
+    .map((l) => l.split('\t'))
+    .filter((l) => l.length >= 4)
+    .map(([n, s, t, c]) => ({ n, s, t, c, tty: c === '（端末）' }));
 async function shell(name) {
   const my = ++gen,
     ck = () => {
@@ -83,55 +174,40 @@ async function shell(name) {
   live = false;
   $('#list').inert = true;
   say('つないでいます…');
-  let on = false;
+  let key = null,
+    on = false;
   try {
     const p = await kv('get', 's:' + name);
     if (!p) throw Error('この端末はまだ登録されていません');
     await me();
     ck();
-    const pipe = await dial(encodeURIComponent(name) + '.sh', await open(p), ck, {
-      far: '相手の機械に届きません。命令の待ち受けが動いているか確かめてください',
-      no: '断られました。相手の機械で、この端末の鍵を命令用に許しているか確かめてください',
-    });
-    $('#home').hidden = true;
-    $('#term').hidden = false;
-    say('');
-    tlive = on = true;
-    code = null;
-    tv.replaceChildren();
-    const [c, r] = measure();
-    tgr = new Grid(c, r, typed);
-    sc = new Screen2(tv);
-    sput(u8(0x20, 1, lo(c), hi(c), lo(r), hi(r)));
-    document.title = name;
-    focusin();
-    const td = new TextDecoder('utf-8');
-    seen = Date.now();
-    for (;;) {
-      const m = await letter(pipe, ck);
-      seen = Date.now();
-      if (m[0] === 0x30 || m[0] === 0x31) {
-        tgr.write(td.decode(m.subarray(1), { stream: true }));
-        if (tgr.title) document.title = tgr.title;
-        later();
-      } else if (m[0] === 0x32) {
-        code = new DataView(m.buffer).getInt32(1, true);
-        if (code) {
-          tlive = false;
-          tgr.write(
-            '\r\n\x1b[0;33m終わりました（番号 ' +
-              code +
-              '）。「終わる」を押すと戻ります\x1b[0m\r\n',
-          );
-          later();
-          ws.close();
-          await new Promise((y) => (leave = y));
-          leave = null;
+    key = await open(p);
+    const line = () => dial(encodeURIComponent(name) + '.sh', key.slice(), ck, FAR),
+      r = await asking(line, u8(0x2a));
+    ck();
+    let to = null;
+    if (r) {
+      const rows = keptrows(r.text);
+      to = { n: MINE, tty: true };
+      if (rows.some((x) => x.n !== MINE || !x.tty)) {
+        say('');
+        to = await choose(rows, async (n) => {
+          const b = new TextEncoder().encode(n),
+            m = new Uint8Array(b.length + 1);
+          m[0] = 0x2b;
+          m.set(b, 1);
+          const r = await asking(line, m);
+          if (!r || r.code) throw Error();
+        });
+        ck();
+        if (!to) {
+          bye = true;
           throw Error('');
         }
-        throw Error('終わりました');
       }
     }
+    on = true;
+    await terminal(name, line, to, ck);
   } catch (e) {
     if (my === gen) {
       tlive = false;
@@ -141,14 +217,111 @@ async function shell(name) {
       $('#term').hidden = true;
       $('#home').hidden = false;
       $('#list').inert = false;
+      $('#toast').hidden = true;
       tgr = null;
       document.title = 'つなぐ';
       say(bye ? '' : e.message);
       list().catch(() => 0);
     }
+  } finally {
+    key && key.fill(0);
   }
   return on;
 }
+// 端末を見せる。to があれば残る端末で、切れたら続きからつなぎ直す。終わるときは、わけを投げる
+async function terminal(name, line, to, ck) {
+  const td = new TextDecoder('utf-8');
+  let at = FRESH,
+    sure = false,
+    lost = 0,
+    no = 0;
+  for (;;) {
+    let why;
+    try {
+      const pipe = await line();
+      if (!tgr) {
+        $('#home').hidden = true;
+        $('#term').hidden = false;
+        $('[data-t=end]').textContent = to ? '離れる' : '終わる';
+        say('');
+        code = null;
+        tv.replaceChildren();
+        tgr = new Grid(...measure(), typed);
+        sc = new Screen2(tv);
+        document.title = to ? to.n : name;
+        focusin();
+      }
+      const [c, r] = [tgr.cols, tgr.rows],
+        size = [lo(c), hi(c), lo(r), hi(r)];
+      if (to) {
+        const n = new TextEncoder().encode(to.n + '\0');
+        rawput(new Uint8Array([0x29, 1, ...size, ...at, ...n]));
+      } else rawput(new Uint8Array([0x20, 1, ...size]));
+      seen = Date.now();
+      tlive = !to;
+      for (;;) {
+        const m = await letter(pipe, ck);
+        seen = Date.now();
+        let d = null;
+        if (m[0] === 0x33) {
+          // 番人までつながった。ここから先は、打った物が届く
+          tlive = sure = true;
+          no = 0;
+          if (at === FRESH) at = new Uint8Array(8);
+          if (lost) toast('つながりました', 1500);
+          lost = 0;
+          fitterm();
+        } else if (m[0] === 0x35) {
+          at = m.slice(1, 9);
+          d = m.subarray(10);
+        } else if (m[0] === 0x30 || m[0] === 0x31) d = m.subarray(1);
+        else if (m[0] === 0x32) {
+          await ended(new DataView(m.buffer).getInt32(1, true));
+          return;
+        }
+        if (d) {
+          let t = td.decode(d, { stream: true });
+          if (to && !to.tty) t = t.replace(/\r?\n/g, '\r\n'); // 端末でない命令の改行
+          tgr.write(t);
+          if (tgr.title) document.title = tgr.title;
+          later();
+        }
+      }
+    } catch (e) {
+      why = e;
+    }
+    ck();
+    if (bye || !to || !sure || why.end) throw why;
+    tlive = false;
+    kill(ws);
+    if (why.message === FAR.no && ++no > 5) throw why;
+    lost ||= Date.now();
+    if (Date.now() - lost > 1800000) throw Error('つながりません。端末は残っています');
+    toast('線が切れました。中の物は続いています。つなぎ直しています…', 1800000);
+    await nap(Date.now() - lost < 10000 ? 500 : 3000);
+    while (document.hidden && !bye) await nap(300); // 見ていない間は、電池を使わない
+    ck();
+    if (bye) throw Error('');
+  }
+}
+// 終わった。番号が 0 でなければ、読めるように画面を残す
+async function ended(c) {
+  code = c;
+  tlive = false;
+  if (c) {
+    tgr.write('\r\n\x1b[0;33m終わりました（番号 ' + c + '）。左下のボタンで戻ります\x1b[0m\r\n');
+    $('[data-t=end]').textContent = '戻る';
+    later();
+    ws.close();
+    await new Promise((y) => (leave = y));
+    leave = null;
+  }
+  throw Object.assign(Error(c ? '' : '終わりました'), { end: true });
+}
+// 画面に戻ってきたとき、黙って切れていた線をすぐ見つける
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && tlive && Date.now() - seen > 17000) kill(ws);
+});
 setInterval(() => {
   if (!tlive) return;
   if (Date.now() - seen > 40000) kill(ws);

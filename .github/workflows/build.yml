@@ -27,6 +27,7 @@ jobs:
       - run: TSH_BIN=target/linux/release/tsh python3 test/tsh/tsh_test.py
       - run: python3 test/tsh/fwd_test.py target/linux/release/tsh
       - run: python3 test/tsh/dir_test.py target/linux/release/tsh
+      - run: python3 test/tsh/keep_test.py target/linux/release/tsh
       - name: 登録と、画面の窓（仮想の画面の中で、試し絵を相手に）
         run: |
           export TSH_BIN=target/linux/release/tsh; test/demo.sh
@@ -50,7 +51,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: dist, path: dist }
       - shell: bash
-        run: python test/windows/win_loop_test.py dist/tsh-*-windows-x86_64.exe && python test/tsh/fwd_test.py dist/tsh-*-windows-x86_64.exe && python test/tsh/dir_test.py dist/tsh-*-windows-x86_64.exe
+        run: python test/windows/win_loop_test.py dist/tsh-*-windows-x86_64.exe && python test/tsh/fwd_test.py dist/tsh-*-windows-x86_64.exe && python test/tsh/dir_test.py dist/tsh-*-windows-x86_64.exe && python test/tsh/keep_test.py dist/tsh-*-windows-x86_64.exe
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [build, windows]

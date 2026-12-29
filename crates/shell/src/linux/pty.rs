@@ -183,3 +183,13 @@ pub fn plain(cmd: &str) -> io::Result<Child> {
     }
     k.spawn()
 }
+/// 親と切り離して起こす。親が止まっても続く（systemd の係から起こしたときは、係を KillMode=process にしておく）
+pub fn apart(c: &mut Command) -> io::Result<Child> {
+    unsafe {
+        c.pre_exec(|| {
+            ck(setsid())?;
+            Ok(())
+        });
+    }
+    c.spawn()
+}
